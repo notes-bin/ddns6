@@ -88,11 +88,16 @@ type DNSProvider interface {
 //
 // Domain/SubDomain/Type/TTL 在服务启动后视为只读，可无锁并发读。
 // addr 缓存由 mu 保护；外部应通过 CheckAndSetAddr / AddrString 访问。
+type noCopy struct{}
+func (*noCopy) Lock() {}
+func (*noCopy) Unlock() {}
+
 type Domain struct {
 	Domain    string // 根域名
 	SubDomain string // 子域名；"@" 表示根域名本身
 	Type      string // 记录类型，通常为 AAAA
 	TTL       int    // TTL（秒）
+	noCopy    noCopy
 	addr      net.IP // 最近一次成功同步的地址缓存（须经方法或包内锁访问）
 	mu        sync.Mutex
 }
