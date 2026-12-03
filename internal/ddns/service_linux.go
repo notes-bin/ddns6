@@ -2,7 +2,7 @@
 
 package ddns
 
-// 本文件实现 Linux 平台的地址变化触发：Netlink RTM_NEWADDR + 防抖，失败时回退轮询。
+// 本文件实现 Linux 平台的地址变化触发：Netlink RTM_NEWADDR + 防抖，并并行 interval 核对。
 
 import (
 	"context"
@@ -20,23 +20,26 @@ import (
 // 10 秒窗口足以覆盖绝大多数场景。
 const debounceDuration = 10 * time.Second
 
-// startTrigger 启动 Netlink 地址监听器。
+// startTrigger 启动 Netlink 地址监听，并并行启动 interval 轮询核对。
 //
-// 监听内核 RTM_NEWADDR；检测到新的公网 IPv6 后经 debounce 合并短时多次事件再触发同步。
-// iface 非空时只处理该接口。订阅失败（如权限不足）时回退到定时轮询。
+// Netlink：公网 IPv6 变化经 debounce 后触发，保证及时更新 AAAA。
+// 轮询：即使 IP 不变也定期触发，用于发现远端记录被删/改坏（与 Netlink 共用 triggerCh + 单飞）。
+// iface 非空时 Netlink 只处理该接口。订阅失败时仅保留轮询（已在并行启动）。
 func startTrigger(ctx context.Context, interval time.Duration, iface string) <-chan struct{} {
 	triggerCh := make(chan struct{}, 1)
+	interval = normalizeInterval(interval)
+
+	// 远端漂移核对：与 Netlink 并行，失败回退时也不会缺轮询。
+	go pollingLoop(ctx, triggerCh, interval)
 
 	go func() {
-		// 先解析接口再订阅，避免订阅成功后回退时遗弃 updates 导致接收 goroutine 阻塞
 		var targetIndex int
 		if iface != "" {
 			ifi, err := net.InterfaceByName(iface)
 			if err != nil {
-				slog.Error("failed to resolve interface name, falling back to polling",
+				slog.Error("failed to resolve interface name, continuing with interval polling only",
 					"module", "ddns", "interface", iface, "err", err,
-					"fallback_interval", interval)
-				fallbackPolling(ctx, triggerCh, interval)
+					"interval", interval)
 				return
 			}
 			targetIndex = ifi.Index
@@ -49,14 +52,14 @@ func startTrigger(ctx context.Context, interval time.Duration, iface string) <-c
 
 		updates := make(chan netlink.AddrUpdate, 128)
 		if err := netlink.AddrSubscribe(updates, subCtx.Done()); err != nil {
-			slog.Warn("netlink subscribe failed, falling back to polling",
-				"module", "ddns", "err", err, "fallback_interval", interval)
-			fallbackPolling(ctx, triggerCh, interval)
+			slog.Warn("netlink subscribe failed, continuing with interval polling only",
+				"module", "ddns", "err", err, "interval", interval)
 			return
 		}
 
 		slog.Info("netlink address listener started",
-			"module", "ddns", "interface", iface, "debounce", debounceDuration)
+			"module", "ddns", "interface", iface, "debounce", debounceDuration,
+			"verify_interval", interval)
 
 		var debounceTimer *time.Timer
 		var timerC <-chan time.Time
@@ -65,10 +68,9 @@ func startTrigger(ctx context.Context, interval time.Duration, iface string) <-c
 			select {
 			case update, ok := <-updates:
 				if !ok {
-					slog.Warn("netlink update channel closed, falling back to polling",
-						"module", "ddns", "fallback_interval", interval)
+					slog.Warn("netlink update channel closed, continuing with interval polling only",
+						"module", "ddns", "interval", interval)
 					cancel()
-					fallbackPolling(ctx, triggerCh, interval)
 					return
 				}
 
@@ -127,13 +129,7 @@ func startTrigger(ctx context.Context, interval time.Duration, iface string) <-c
 	return triggerCh
 }
 
-// fallbackPolling 在 Netlink 不可用时改用定时轮询。
-func fallbackPolling(ctx context.Context, triggerCh chan<- struct{}, interval time.Duration) {
-	slog.Info("using polling mode as fallback", "module", "ddns", "interval", interval)
-	pollingLoop(ctx, triggerCh, interval)
-}
-
 // platformTriggerMode 返回当前平台的触发模式描述（日志用）。
 func platformTriggerMode() string {
-	return "netlink+debounce"
+	return "netlink+debounce+interval"
 }
