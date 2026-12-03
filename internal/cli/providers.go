@@ -567,7 +567,7 @@ func registerProviders() {
   --domain string       根域名（必填，如 example.com）
   --subdomain string    子域名，可多次指定（默认 "@"）
   --ttl int             DNS 记录 TTL，单位秒（默认 600）
-  --interval duration   非 Linux 平台轮询间隔（默认 5m）
+  --interval duration   定时核对/轮询间隔（默认 5m；Linux 与 Netlink 并行）
   --interface string    监听的网络接口（仅 Linux Netlink 模式）
   --debug               开启调试日志
 

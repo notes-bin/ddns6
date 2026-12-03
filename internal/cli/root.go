@@ -82,8 +82,27 @@ var Commit = "none"
 // buildAt 保存构建时间字符串；未注入时为 "unknown"。
 var buildAt = "unknown"
 
-// usageTemplate 用中文替换 cobra 默认英文 Usage，统一帮助输出语言。
+// usageTemplate 用于用法错误时的简短提示（不含 Long）。
 const usageTemplate = `使用方式:
+
+  {{.UseLine}}
+
+{{if .HasAvailableSubCommands}}可用命令:{{range .Commands}}{{if (or .IsAvailableCommand (eq .Name "help"))}}
+  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}
+
+{{end}}{{if .HasAvailableLocalFlags}}选项:
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableInheritedFlags}}
+
+全局参数:
+{{.InheritedFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableSubCommands}}
+
+使用 "{{.CommandPath}} [command] --help" 查看子命令详细帮助。{{end}}
+`
+
+// helpTemplate 在 --help 时先展示 Long（含快速开始），再列命令与选项。
+const helpTemplate = `{{with (or .Long .Short)}}{{. | trimTrailingWhitespaces}}
+
+{{end}}使用方式:
 
   {{.UseLine}}
 
@@ -106,20 +125,29 @@ var rootCmd = &cobra.Command{
 	Short:         "IPv6 动态域名解析（DDNS）工具",
 	SilenceErrors: true, // 未知命令等错误由 Execute 统一处理，避免双重日志
 	SilenceUsage:  true, // 用法提示由 Execute 自行决定，避免重复输出
-	Long: `DDNS6 - 动态域名解析工具，自动将本机 IPv6 地址更新到 DNS 记录。
+	Long: `DDNS6 - 将本机公网 IPv6 自动更新到 DNS 的 AAAA 记录（不支持 IPv4 / A 记录）。
 
-自动检测本地 IPv6 地址变化，实时更新到 DNS 服务商的 AAAA 记录。
+快速开始（推荐，配置文件模式）:
+  1. ddns6 list
+     查看支持的运营商
+  2. ddns6 init tencent --domain example.com --subdomain www \
+       --secret-id YOUR_ID --secret-key YOUR_KEY
+     生成 ~/.ddns6/config.yaml（把 tencent / 密钥换成你的运营商）
+  3. ddns6 check
+     验证配置与 API（不改 DNS）
+  4. ddns6 run
+     读配置启动服务
 
-触发方式（自动选择）:
-  Linux   通过 Netlink 监听内核地址变化事件，实时触发（10 秒防抖）
-  其他    定时轮询（默认间隔 5 分钟，可通过 --interval 调整）
+临时试跑（不写配置文件）:
+  ddns6 run tencent --domain example.com --subdomain www \
+    --secret-id YOUR_ID --secret-key YOUR_KEY
 
-支持的 DNS 服务商: 运行 ddns6 list 查看完整列表与能力说明。
+触发与核对:
+  Linux  Netlink 在 IP 变化时及时更新；同时按 --interval（默认 5m）核对远端
+  其他   仅按 --interval 轮询
 
-快速开始:
-  1. 临时测试:  ddns6 run tencent --domain example.com --subdomain www --secret-id xxx --secret-key yyy
-  2. 配置文件:  ddns6 init tencent --domain example.com --secret-id xxx --secret-key yyy -> ddns6 run
-  3. 查看详情:  ddns6 run --help`,
+说明: 下方「选项」多为运行参数，新手按上面四步即可，不必先填齐所有 flag。
+更多: ddns6 run --help   ddns6 init --help`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// -V/--version 须在日志初始化前拦截，否则会先打开日志文件再退出
 		showV, err := cmd.Flags().GetBool("version")
@@ -289,9 +317,8 @@ var runCmd = &cobra.Command{
 指定 provider 则使用命令行参数直接运行。
 
 触发机制:
-  Linux   内核 Netlink 事件驱动。检测到新的全局单播 IPv6 地址后，
-          等待 10 秒防抖（应对 PPPoE 重拨等不稳定场景），再执行更新。
-  macOS/Windows  定时轮询（默认 5 分钟，通过 --interval 调整）。
+  Linux         Netlink 事件驱动（约 10 秒防抖）+ --interval 定期核对远端记录。
+  macOS/Windows 按 --interval 定时轮询（默认 5m）。
 
 多子域名支持:
   可通过多次 --subdomain 指定多个子域名，一次命令更新所有子域名。
@@ -375,13 +402,9 @@ var initRootCmd = sync.OnceFunc(doInitRootCmd)
 func doInitRootCmd() {
 
 	rootCmd.SetUsageTemplate(usageTemplate)
-	rootCmd.SetHelpTemplate(usageTemplate)
+	rootCmd.SetHelpTemplate(helpTemplate)
 
 	rootCmd.CompletionOptions.HiddenDefaultCmd = false
-	f := rootCmd.PersistentFlags().Lookup("help")
-	if f != nil {
-		f.Usage = "显示帮助信息"
-	}
 	rootCmd.SetHelpCommand(&cobra.Command{
 		Use:   "help [command]",
 		Short: "查看命令帮助",
@@ -392,13 +415,13 @@ func doInitRootCmd() {
 
 	pf := rootCmd.PersistentFlags()
 	pf.Bool("debug", false, "启用调试日志（含源码位置）")
-	pf.Duration("interval", 5*time.Minute, "非 Linux 平台的轮询间隔（默认 5m，如 --interval 10m）")
-	pf.String("domain", "", "要更新的域名（如 example.com）")
-	pf.StringArray("subdomain", []string{"@"}, "子域名名称，可多次指定（默认 @，如 --subdomain www --subdomain @）")
+	pf.Duration("interval", 5*time.Minute, "定时核对/轮询间隔（默认 5m；Linux 与 Netlink 并行，如 --interval 10m）")
+	pf.String("domain", "", "根域名（如 example.com；run/init/check 等子命令使用）")
+	pf.StringArray("subdomain", []string{"@"}, "子域名，可多次指定（默认 @，如 --subdomain www --subdomain @）")
 	pf.Int("ttl", 600, "DNS 记录 TTL，单位秒（默认 600）")
-	pf.String("interface", "", "监听的网络接口（仅 Linux Netlink 模式，如 --interface ppp0）")
-	pf.String("log-file", "ddns6.log", "日志文件路径，设为空字符串仅输出到 stderr")
-	pf.String("metrics-addr", "", "可选 Prometheus /metrics 监听地址（仅 loopback，如 127.0.0.1:9090；空则禁用）")
+	pf.String("interface", "", "监听的网卡（仅 Linux Netlink，如 ppp0；可留空）")
+	pf.String("log-file", "ddns6.log", "日志文件路径；设为空字符串则仅输出到 stderr")
+	pf.String("metrics-addr", "", "Prometheus /metrics 地址（仅 loopback，如 127.0.0.1:9090；空=禁用）")
 
 	// 环境变量仅覆盖尚未被命令行显式设置的默认值
 	applyEnvOverrides()
@@ -480,6 +503,18 @@ func doInitRootCmd() {
 	registerProviders()
 	registerRecordsCommands()
 	registerCleanCommands()
+	localizeHelpFlagUsage(rootCmd)
+}
+
+// localizeHelpFlagUsage 将 cobra 默认的 "help for …" 改为中文说明。
+func localizeHelpFlagUsage(cmd *cobra.Command) {
+	cmd.InitDefaultHelpFlag()
+	if f := cmd.Flags().Lookup("help"); f != nil {
+		f.Usage = "显示帮助信息"
+	}
+	for _, c := range cmd.Commands() {
+		localizeHelpFlagUsage(c)
+	}
 }
 
 // applyEnvOverrides 在 flag 未被命令行显式设置时，用 DDNS6_* 环境变量覆盖其默认值。
