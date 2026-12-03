@@ -9,19 +9,18 @@
 ### 数据流
 
 ```
-地址变化 → IPv6Addr（多源并发） → 对比 Domain.addr 缓存
-  ├─ 未变 → 跳过该子域名
-  └─ 已变 → 按根域名分组
-        ├─ 同 zone 一次 GetRecords（zone 级列表）
-        ├─ IP 相同 → 跳过写；不同 → ModifyRecord
-        └─ 无匹配记录 → AddRecord
+触发（Netlink / interval） → IPv6Addr（多源并发） → 按根域名分组
+  └─ 同 zone 一次 GetRecords
+        ├─ 有匹配且 IP 相同 → 刷新本地缓存，跳过写
+        ├─ 有匹配且 IP 不同 → ModifyRecord
+        └─ 无匹配记录 → AddRecord（含远端被删后的补建）
 ```
 
 ```mermaid
 flowchart TD
-    T[触发器] --> G[IPv6Addr 多源竞速]
+    T[触发器 Netlink 或 interval] --> G[IPv6Addr 多源竞速]
     G --> SF{syncing 单飞?}
-    SF -->|进行中| Skip[跳过本轮]
+    SF -->|进行中| Skip[置 dirty 稍后补跑]
     SF -->|空闲| P[按根域名分组 syncAllDomains]
     P --> Q[每组一次 GetRecords]
     Q --> M{匹配子域名?}
@@ -50,15 +49,15 @@ flowchart TD
 
 | 平台 / 场景 | 机制 | 说明 |
 |-------------|------|------|
-| Linux（默认） | Netlink `RTM_NEWADDR` | 仅处理公网 IPv6（`IsPublicIPv6`：全局单播且非私有/ULA） |
+| Linux | Netlink `RTM_NEWADDR` + interval 轮询 | Netlink 负责 IP 变化及时同步；interval（默认 **5m**）定期核对远端漂移；两者共用 `triggerCh` |
 | 非 Linux | 定时轮询 | `--interval` / `interval`，默认 **5m** |
-| Linux Netlink 失败 | 回退轮询 | 订阅失败、网卡解析失败或 channel 关闭时，用同一 `interval` |
+| Linux Netlink 失败 | 仅保留 interval 轮询 | 订阅失败、网卡解析失败或 channel 关闭时，轮询已在并行运行，无需再启 |
 
 Linux 可用 `--interface` 限定网卡；非 Linux 忽略。
 
 ### 防抖（仅 Linux Netlink）
 
-窗口 **10 秒**（`debounceDuration`）：事件到来时启动或重置计时器，窗口内不再发触发；到期后向 `triggerCh` 发一次。轮询模式无防抖。
+窗口 **10 秒**（`debounceDuration`）：事件到来时启动或重置计时器，窗口内不再发触发；到期后向 `triggerCh` 发一次。interval 轮询无防抖。
 
 ## 启动与运行时
 
@@ -85,11 +84,11 @@ SIGINT / SIGTERM → 取消 context → **最多等待 5 秒** → 超时 warn �
 
 `syncAllDomains` 按 `(根域名, 记录类型)` 分组：
 
-1. 组内先按缓存过滤「地址未变」的子域名；
-2. 若仍有待更新项，对该 root **只调用一次** `GetRecords(ctx, root, typ)`；
-3. 对每个子域名 `applyDNSRecords`（匹配 → 跳过/修改，或新建）。
+1. 对该 root **只调用一次** `GetRecords(ctx, root, typ)`（即使本地缓存 IP 未变，也会查询以发现远端漂移）；
+2. 对每个子域名 `applyDNSRecords`（匹配且一致 → 跳过写；不一致 → 修改；无匹配 → 新建）。
 
 因此各 provider 的 `GetRecords` 应以 **zone 范围**列出指定类型记录（编排层再按子域名过滤），而不是只返回单个 FQDN。
+无列表能力的运营商（`duckdns` / `he` / `noip` / `dnsexit`）在核对触发时会走冷启动式 `AddRecord`/update。
 
 组并发受 `maxSyncGroupConcurrency` 限制。`Domain` 锁仅保护本地 `addr` 缓存，**不**跨 DNS I/O 持锁。
 

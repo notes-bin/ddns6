@@ -14,7 +14,7 @@
 | `auth` | 是 | 认证凭据，键名为 snake_case（如 `secret_id`）；各运营商字段见 [`docs/providers.md`](providers.md) |
 | `domain` | 是 | 根域名（如 `example.com`） |
 | `subdomains` | 否 | 子域名列表（如 `["www", "@"]`）；可选，缺省时默认为 `["@"]` |
-| `interval` | 否 | 轮询间隔（如 `5m`、`10m`）；默认 `5m`。非 Linux 始终使用；Linux 在正常 Netlink 事件模式下不使用，当 Netlink 失败并回退轮询时生效（见 [`docs/architecture.md`](architecture.md)） |
+| `interval` | 否 | 定时核对间隔（如 `5m`、`10m`）；默认 `5m`。非 Linux 为唯一触发源；Linux 与 Netlink 并行（防远端漂移，Netlink 失败时仍靠它触发），见 [`docs/architecture.md`](architecture.md) |
 | `interface` | 否 | 监听的网络接口（仅 Linux Netlink 模式，如 `ppp0`）；留空则监听所有接口 |
 | `ttl` | 否 | DNS 记录 TTL（秒）；默认 `600` |
 | `metrics_addr` | 否 | Prometheus `/metrics` 监听地址；仅允许 loopback（如 `127.0.0.1:9090`）；留空则禁用 |

@@ -15,8 +15,8 @@
 
 ## 特性
 
-- Linux Netlink 事件驱动；非 Linux 定时轮询；Netlink 不可用时回退轮询
-- 地址变化后 10 秒防抖；同步单飞，避免堆积
+- Linux：Netlink（IP 变化及时同步）+ `--interval` 定期核对远端；非 Linux 仅轮询
+- 地址变化后 10 秒防抖；同步单飞，避免堆积；每次同步 `GetRecords`，记录被删可自动补回
 - 同根域名多子域合并为一次 `GetRecords`；同名多条记录全部成功后才更新本地缓存
 - 多源并发获取 IPv6（HTTP + DNS 拨号），取首个公网结果
 - 28 家运营商；一次可更新多个子域名
@@ -56,7 +56,7 @@ ddns6 run tencent \
   --secret-key YOUR_SECRET_KEY
 ```
 
-启动后会先同步一次 IPv6。Linux 之后依赖 Netlink；其他平台默认每 5 分钟轮询（`--interval`；非法或非正值回退为 `5m`）。
+启动后会先同步一次 IPv6。Linux：Netlink 在地址变化时及时同步，同时按 `--interval`（默认 `5m`）定期核对远端记录；其他平台仅按该间隔轮询。每次同步都会 `GetRecords`，记录被删会自动补回。
 
 ### 配置文件模式
 
