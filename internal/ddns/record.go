@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-// SyncRecord 将 DNS 记录同步为当前 IPv6 地址。
+// SyncRecord 将单条子域名的 DNS 记录同步为当前 IPv6 地址。
 //
-// 地址未变化则跳过；变化则调用 syncDNSRecord。
+// 地址未变化则跳过；变化则各自调用 GetRecords（无 zone 合并）。
+// 生产主路径请用 syncAllDomains（同根域合并查询）；本函数主要供测试与简单库调用。
 // 仅在读写 addr 缓存时短暂持锁，DNS API I/O 在锁外执行。
-// 失败不在此记 Error（由 syncDomainGroup 等边界统一记录，避免叠层）。
 func SyncRecord(ctx context.Context, d *Domain, ipv6 net.IP, p DNSProvider) error {
 	select {
 	case <-ctx.Done():

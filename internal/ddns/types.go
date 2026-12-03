@@ -89,7 +89,8 @@ type DNSProvider interface {
 // Domain/SubDomain/Type/TTL 在服务启动后视为只读，可无锁并发读。
 // addr 缓存由 mu 保护；外部应通过 CheckAndSetAddr / AddrString 访问。
 type noCopy struct{}
-func (*noCopy) Lock() {}
+
+func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
 type Domain struct {
@@ -132,7 +133,8 @@ func (d *Domain) FullDomain() string {
 // CheckAndSetAddr 在地址变化时更新缓存，并返回是否发生变化（线程安全）。
 //
 // 新地址与缓存相同则返回 false；否则更新缓存并返回 true。
-// SyncRecord 据此决定是否发起 DNS 更新。
+// 生产同步路径在 applyDNSRecords 成功后通过 copyAddrToDomain 写缓存；
+// 本方法可供测试或其他调用方直接更新缓存。
 func (d *Domain) CheckAndSetAddr(newAddr net.IP) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -1,7 +1,7 @@
 // Package cli 实现 ddns6 的 CLI 命令树与运营商注册。
 //
 // 对外入口为 Execute。子命令覆盖配置初始化、连通性检查、DDNS 运行、记录查询/删除，
-// 以及 23 家 DNS 运营商的认证参数工厂（见 providers.go）。
+// 以及全部 DNS 运营商的认证参数工厂（见 providers.go，与 len(providerFactories) 一致）。
 //
 // 命令结构：
 //
@@ -34,7 +34,12 @@
 //	│   ├── gcloud       Google Cloud DNS
 //	│   ├── azure        Azure DNS
 //	│   ├── namecheap    Namecheap DNS
-//	│   └── dpi          DNSPod.com 国际版
+//	│   ├── dpi          DNSPod.com 国际版
+//	│   ├── dnsexit      DNSExit（无列表，update-only）
+//	│   ├── dnsimple     DNSimple
+//	│   ├── exoscale     Exoscale DNS
+//	│   ├── vercel       Vercel DNS
+//	│   └── vultr        Vultr DNS
 //	├── list                 列出可用 DNS 运营商
 //	├── records [provider]   列出 DNS 记录
 //	└── clean   [provider]   删除 DNS 记录
@@ -234,21 +239,25 @@ var initCmd = &cobra.Command{
 			Interface:  iface,
 		}
 
-		// 指定 provider 时收集非空认证 flag 写入 Auth（YAML 键用下划线）
+		// 指定 provider 时校验名称，并收集非空认证 flag 写入 Auth（YAML 键用下划线）
 		if len(args) > 0 {
-
 			provider := args[0]
+			var matched *providerFactory
+			for i := range providerFactories {
+				if providerFactories[i].name == provider {
+					matched = &providerFactories[i]
+					break
+				}
+			}
+			if matched == nil {
+				return fmt.Errorf("unsupported provider %q (run `ddns6 list` for supported names)", provider)
+			}
 			params.Provider = provider
 
 			auth := make(map[string]string)
-			for _, p := range providerFactories {
-				if p.name == provider {
-					for _, f := range p.flags {
-						if v := getString(cmd, f.name); v != "" {
-							auth[strings.ReplaceAll(f.name, "-", "_")] = v
-						}
-					}
-					break
+			for _, f := range matched.flags {
+				if v := getString(cmd, f.name); v != "" {
+					auth[strings.ReplaceAll(f.name, "-", "_")] = v
 				}
 			}
 			if len(auth) > 0 {
