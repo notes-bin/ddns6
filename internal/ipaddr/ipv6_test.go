@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // TestDNSFetcher 验证 DNSFetcher 的 String 与 Fetch；

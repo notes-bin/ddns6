@@ -10,7 +10,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 	"github.com/vishvananda/netlink"
 )
 

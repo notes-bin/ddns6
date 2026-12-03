@@ -10,7 +10,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // TestProviderSubcommandRunE 验证 registerProviders / registerProviderSubCommands 的 RunE 分支。

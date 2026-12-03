@@ -18,7 +18,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // mockDNS 实现 ddns.DNSProvider，供 list/clean/check 单测使用。

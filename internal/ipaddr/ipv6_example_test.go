@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // ExampleHTTPIPv6Fetcher 演示通过 HTTP 端点获取本机公网 IPv6。

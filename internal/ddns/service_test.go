@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // stubFetcher 固定返回预设 IP 或错误，供 RunService / IPv6Addr 测试。

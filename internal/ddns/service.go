@@ -15,7 +15,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/httputil"
 	"github.com/notes-bin/ddns6/internal/metrics"
-	"github.com/notes-bin/ddns6/pkg/ipaddr"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 )
 
 // DefaultInterval 为轮询间隔默认值（非 Linux 或 Netlink 回退）。
