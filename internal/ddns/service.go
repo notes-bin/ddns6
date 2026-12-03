@@ -71,7 +71,7 @@ func DefaultIPv6Fetchers() []ipaddr.IPv6Fetcher {
 // 参数:
 //   - domains: 要更新的域名列表（支持同一根域名下多个子域名）
 //   - p: DNS 服务商实现
-//   - interval: 非 Linux 平台的轮询间隔（Linux 下由 Netlink 事件驱动，此参数仅作回退）
+//   - interval: 定时核对间隔（默认 5m）；非 Linux 仅依赖轮询；Linux 与 Netlink 并行，兼作 Netlink 失败后的唯一触发源
 //   - fetchers: IPv6 地址获取器列表，每次触发时随机顺序并发竞速
 //   - iface: 指定监听的网络接口（空字符串表示监听所有接口，仅 Linux Netlink 模式有效）
 //   - metricsAddr: 可选 Prometheus /metrics 监听地址（空则不启用）
@@ -81,6 +81,7 @@ func DefaultIPv6Fetchers() []ipaddr.IPv6Fetcher {
 //   - 首次同步 DNS 记录失败
 //
 // 运行时错误（后续 Netlink 或轮询中的失败）仅记录日志，不影响服务运行。
+// 每次触发都会 GetRecords 核对远端，避免仅依赖本地 IP 缓存而漏补被删记录。
 //
 // 退出方式：
 //   - 收到 SIGINT 或 SIGTERM 后优雅关闭（signal.NotifyContext）
@@ -293,10 +294,11 @@ func syncAllDomains(ctx context.Context, domains []*Domain, ip net.IP, p DNSProv
 	return nil
 }
 
-// syncDomainGroup 同步同一根域名下的多个子域名：先过滤需更新项，再一次 GetRecords 后逐个 apply（merge）。
+// syncDomainGroup 同步同一根域名下的多个子域名：一次 GetRecords 后逐个 apply（merge）。
+//
+// 即使本地缓存 IP 未变也查询远端，以便发现并修复被手动删除或改坏的记录。
 func syncDomainGroup(ctx context.Context, root, typ string, group []*Domain, ip net.IP, p DNSProvider) error {
 	syncID := SyncIDFrom(ctx)
-	need := make([]*Domain, 0, len(group))
 	for _, d := range group {
 		select {
 		case <-ctx.Done():
@@ -307,18 +309,13 @@ func syncDomainGroup(ctx context.Context, root, typ string, group []*Domain, ip 
 		unchanged := !hasAddressChanged(d.addr, ip)
 		d.unlock()
 		if unchanged {
-			slog.DebugContext(ctx, "IPv6 address unchanged, skipping update", "module", "ddns",
+			slog.DebugContext(ctx, "IPv6 address unchanged, verifying remote records", "module", "ddns",
 				"sync_id", syncID, "domain", d.Domain, "subdomain", d.SubDomain)
-			continue
 		}
-		need = append(need, d)
-	}
-	if len(need) == 0 {
-		return nil
 	}
 
 	slog.DebugContext(ctx, "querying DNS records for zone", "module", "ddns",
-		"sync_id", syncID, "domain", root, "record_type", typ, "subdomain_count", len(need))
+		"sync_id", syncID, "domain", root, "record_type", typ, "subdomain_count", len(group))
 
 	records, err := p.GetRecords(ctx, root, typ)
 	if err != nil {
@@ -328,7 +325,12 @@ func syncDomainGroup(ctx context.Context, root, typ string, group []*Domain, ip 
 		return fmt.Errorf("failed to query records for %s: %w", root, err)
 	}
 
-	for _, d := range need {
+	for _, d := range group {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
 		if err := applyDNSRecords(ctx, d, p, ip, records); err != nil {
 			slog.ErrorContext(ctx, "sync failed",
 				"module", "ddns", "sync_id", syncID,
@@ -342,7 +344,7 @@ func syncDomainGroup(ctx context.Context, root, typ string, group []*Domain, ip 
 
 // pollingLoop 按 interval 向 triggerCh 发送非阻塞触发信号。
 //
-// Linux 上 Netlink 不可用时回退至此；非 Linux 默认使用此模式。
+// 非 Linux 为唯一触发源；Linux 与 Netlink 并行，用于定期核对远端记录。
 func pollingLoop(ctx context.Context, triggerCh chan<- struct{}, interval time.Duration) {
 	ticker := time.NewTicker(normalizeInterval(interval))
 	defer ticker.Stop()

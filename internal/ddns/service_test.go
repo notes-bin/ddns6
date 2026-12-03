@@ -100,15 +100,10 @@ func TestPollingLoop_NonBlockingWhenFull(t *testing.T) {
 	}
 }
 
-// TestStartTrigger_Polling 验证非 Linux 平台 startTrigger 按 interval 轮询触发。
+// TestStartTrigger_Polling 验证 startTrigger 按 interval 发出核对触发。
 //
-// Linux 走 Netlink（需真实地址事件 + 10s 防抖），不会按 interval 定期触发；
-// 轮询逻辑由 TestPollingLoop_* 覆盖，取消行为见 TestStartTrigger_Cancel。
+// Linux 在 Netlink 之外仍保留 interval 轮询（防远端漂移）；非 Linux 仅轮询。
 func TestStartTrigger_Polling(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("Linux 使用 netlink 事件触发，不按 interval 轮询")
-	}
-
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ch := startTrigger(ctx, 15*time.Millisecond, "")
@@ -116,7 +111,7 @@ func TestStartTrigger_Polling(t *testing.T) {
 	select {
 	case <-ch:
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("startTrigger 未触发")
+		t.Fatal("startTrigger 未按 interval 触发")
 	}
 }
 
@@ -200,6 +195,24 @@ func TestSyncAllDomains_MergesGetRecords(t *testing.T) {
 	}
 }
 
+// TestSyncAllDomains_AddrUnchanged_RemoteMissing_Recreates 验证缓存 IP 未变但远端记录被删时补建。
+func TestSyncAllDomains_AddrUnchanged_RemoteMissing_Recreates(t *testing.T) {
+	addr := net.ParseIP("2001:db8::1")
+	d := &Domain{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}
+	d.CheckAndSetAddr(addr)
+	m := &mockProvider{records: []RecordInfo{}}
+
+	if err := syncAllDomains(t.Context(), []*Domain{d}, addr, m, true); err != nil {
+		t.Fatalf("syncAllDomains 不应失败: %v", err)
+	}
+	if m.getCalls != 1 {
+		t.Fatalf("应 GetRecords 一次, got %d", m.getCalls)
+	}
+	if m.addCalls != 1 {
+		t.Fatalf("远端缺失时应 AddRecord 一次, got %d", m.addCalls)
+	}
+}
+
 // TestRunService_InvalidMetricsAddr 验证非法 metrics 地址在启动时 fail-fast。
 func TestRunService_InvalidMetricsAddr(t *testing.T) {
 	domains := []*Domain{{Domain: "example.com", SubDomain: "@", Type: "AAAA", TTL: 600}}
@@ -263,8 +276,7 @@ func (c *countingFetcher) Fetch(context.Context) (net.IP, error) {
 // 无进行中同步时取消应立即退出；有同步时最多等待约 5 秒。
 // 通过可取消 context 注入关机，避免向 go test 进程发送真实 SIGTERM。
 //
-// Linux 上 startTrigger 走 Netlink + debounce，不会按 interval 轮询，故仅等首次
-// Fetch 后取消；非 Linux 再等第二次轮询触发以覆盖 trigger 上获取失败分支。
+// Linux 与非 Linux 均有 interval 轮询；等第二次触发以覆盖 trigger 上获取失败分支。
 func TestRunService_GracefulShutdown(t *testing.T) {
 	domains := []*Domain{{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}}
 	m := &mockProvider{

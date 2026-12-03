@@ -11,7 +11,7 @@ import (
 
 // SyncRecord 将单条子域名的 DNS 记录同步为当前 IPv6 地址。
 //
-// 地址未变化则跳过；变化则各自调用 GetRecords（无 zone 合并）。
+// 始终查询远端（无 zone 合并）：缺失则新增，不一致则修改；一致则只刷新本地缓存。
 // 生产主路径请用 syncAllDomains（同根域合并查询）；本函数主要供测试与简单库调用。
 // 仅在读写 addr 缓存时短暂持锁，DNS API I/O 在锁外执行。
 func SyncRecord(ctx context.Context, d *Domain, ipv6 net.IP, p DNSProvider) error {
@@ -27,9 +27,8 @@ func SyncRecord(ctx context.Context, d *Domain, ipv6 net.IP, p DNSProvider) erro
 	unchanged := !hasAddressChanged(d.addr, ipv6)
 	d.unlock()
 	if unchanged {
-		slog.DebugContext(ctx, "IPv6 address unchanged, skipping update", "module", "ddns",
+		slog.DebugContext(ctx, "IPv6 address unchanged, verifying remote records", "module", "ddns",
 			"sync_id", SyncIDFrom(ctx), "domain", d.Domain, "subdomain", d.SubDomain)
-		return nil
 	}
 
 	return syncDNSRecord(ctx, d, p, ipv6)
@@ -77,7 +76,7 @@ func applyDNSRecords(ctx context.Context, d *Domain, p DNSProvider, addr net.IP,
 			return fmt.Errorf("failed to add record %s/%s: %w", d.Domain, d.SubDomain, err)
 		}
 		copyAddrToDomain(d, addr)
-		slog.InfoContext(ctx, "IPv6 address changed, record added", "module", "ddns",
+		slog.InfoContext(ctx, "AAAA record added", "module", "ddns",
 			"sync_id", syncID, "domain", d.Domain, "subdomain", d.SubDomain, "ipv6", ipv6Str)
 		return nil
 	}
@@ -101,7 +100,7 @@ func applyDNSRecords(ctx context.Context, d *Domain, p DNSProvider, addr net.IP,
 		if err != nil {
 			return fmt.Errorf("failed to modify record %s/%s: %w", d.Domain, d.SubDomain, err)
 		}
-		slog.InfoContext(ctx, "IPv6 address changed, record modified", "module", "ddns",
+		slog.InfoContext(ctx, "AAAA record modified", "module", "ddns",
 			"sync_id", syncID, "domain", d.Domain, "subdomain", d.SubDomain,
 			"ipv6", ipv6Str, "record_id", r.ID)
 	}

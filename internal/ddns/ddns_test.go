@@ -112,6 +112,7 @@ type mockProvider struct {
 	modErr   error
 	getErr   error
 	getCalls int
+	addCalls int
 	modCalls int
 	// modFailAt 为第 N 次 ModifyRecord 失败（1-based）；0 表示始终返回 modErr。
 	modFailAt int
@@ -123,6 +124,7 @@ func (m *mockProvider) GetRecords(_ context.Context, _, _ string) ([]RecordInfo,
 }
 
 func (m *mockProvider) AddRecord(_ context.Context, _ RecordInfo) error {
+	m.addCalls++
 	return m.addErr
 }
 
@@ -336,8 +338,35 @@ func TestSyncDNSRecord_WrongSubDomain_Skipped(t *testing.T) {
 	}
 }
 
-// TestSyncRecord_AddrUnchanged_Skip 验证地址未变时 SyncRecord 跳过 API。
-func TestSyncRecord_AddrUnchanged_Skip(t *testing.T) {
+// TestSyncRecord_AddrUnchanged_StillVerifiesRemote 验证本地 IP 未变仍查询远端；记录一致则不写。
+func TestSyncRecord_AddrUnchanged_StillVerifiesRemote(t *testing.T) {
+	ctx := t.Context()
+	addr := net.ParseIP("2001:db8::1")
+	d := &Domain{
+		Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600,
+	}
+	d.CheckAndSetAddr(addr)
+
+	m := &mockProvider{
+		records: []RecordInfo{
+			{ID: "1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1", TTL: 600},
+		},
+	}
+
+	err := SyncRecord(ctx, d, addr, m)
+	if err != nil {
+		t.Fatalf("SyncRecord 不应返回错误: %v", err)
+	}
+	if m.getCalls != 1 {
+		t.Fatalf("IP 未变仍应 GetRecords 一次, got %d", m.getCalls)
+	}
+	if m.addCalls != 0 || m.modCalls != 0 {
+		t.Fatalf("远端已一致时不应 Add/Modify, add=%d mod=%d", m.addCalls, m.modCalls)
+	}
+}
+
+// TestSyncRecord_AddrUnchanged_RemoteMissing_Add 验证 IP 未变但远端记录缺失时补建。
+func TestSyncRecord_AddrUnchanged_RemoteMissing_Add(t *testing.T) {
 	ctx := t.Context()
 	addr := net.ParseIP("2001:db8::1")
 	d := &Domain{
@@ -350,6 +379,12 @@ func TestSyncRecord_AddrUnchanged_Skip(t *testing.T) {
 	err := SyncRecord(ctx, d, addr, m)
 	if err != nil {
 		t.Fatalf("SyncRecord 不应返回错误: %v", err)
+	}
+	if m.getCalls != 1 {
+		t.Fatalf("应 GetRecords 一次, got %d", m.getCalls)
+	}
+	if m.addCalls != 1 {
+		t.Fatalf("远端缺失时应 AddRecord 一次, got %d", m.addCalls)
 	}
 }
 
