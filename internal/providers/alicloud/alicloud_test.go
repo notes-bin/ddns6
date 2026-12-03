@@ -75,6 +75,14 @@ func TestGetRecords(t *testing.T) {
 	if len(records) != 1 {
 		t.Errorf("Expected 1 record, got %d", len(records))
 	}
+	if len(records) == 1 {
+		if records[0].Name != "test.example.com" {
+			t.Errorf("expected Name test.example.com, got %s", records[0].Name)
+		}
+		if records[0].Zone != "example.com" {
+			t.Errorf("expected Zone example.com, got %s", records[0].Zone)
+		}
+	}
 }
 
 // TestGetDomainRecord 验证 DescribeDomainRecordInfo 解析。

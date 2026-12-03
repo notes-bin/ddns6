@@ -187,9 +187,15 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if subDomain != "@" && subDomain != "" && r.RR != subDomain {
 			continue
 		}
+		// 拼 FQDN；RR 为 "@" 或空时 Name 即为根域
+		recordName := domain
+		if r.RR != "" && r.RR != "@" {
+			recordName = r.RR + "." + domain
+		}
 		records = append(records, ddns.RecordInfo{
 			ID:    r.RecordID,
-			Name:  r.RR,
+			Name:  recordName,
+			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Value,
 			TTL:   r.TTL,

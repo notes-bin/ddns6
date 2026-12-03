@@ -45,6 +45,9 @@ func TestClient_GetRecords(t *testing.T) {
 	if records[0].Name != "www.example.com" {
 		t.Errorf("expected www.example.com, got %s", records[0].Name)
 	}
+	if records[0].Zone != "example.com" {
+		t.Errorf("expected Zone example.com, got %s", records[0].Zone)
+	}
 }
 
 // TestClient_GetRecords_Apex 验证 apex（空 name）拼为根域。
@@ -65,6 +68,9 @@ func TestClient_GetRecords_Apex(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Name != "example.com" {
 		t.Fatalf("unexpected records: %+v", records)
+	}
+	if records[0].Zone != "example.com" {
+		t.Errorf("expected Zone example.com, got %s", records[0].Zone)
 	}
 }
 
@@ -89,6 +95,9 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Name != "example.co.uk" {
 		t.Fatalf("unexpected records: %+v", records)
+	}
+	if records[0].Zone != "example.co.uk" {
+		t.Errorf("expected Zone example.co.uk, got %s", records[0].Zone)
 	}
 }
 

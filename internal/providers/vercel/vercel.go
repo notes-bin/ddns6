@@ -194,6 +194,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		result = append(result, ddns.RecordInfo{
 			ID:    r.ID,
 			Name:  recordName,
+			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Value,
 			TTL:   r.TTL,

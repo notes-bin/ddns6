@@ -41,6 +41,9 @@ func TestClient_GetRecords(t *testing.T) {
 	if records[0].ID != "1" {
 		t.Errorf("expected ID 1, got %s", records[0].ID)
 	}
+	if records[0].Zone != "example.com" {
+		t.Errorf("expected Zone example.com, got %s", records[0].Zone)
+	}
 }
 
 // TestClient_GetRecords_MultiPartTLD 验证多段 TLD 根域不误拆为末两段。
@@ -64,6 +67,9 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Name != "example.co.uk" {
 		t.Fatalf("unexpected records: %+v", records)
+	}
+	if records[0].Zone != "example.co.uk" {
+		t.Errorf("expected Zone example.co.uk, got %s", records[0].Zone)
 	}
 }
 
