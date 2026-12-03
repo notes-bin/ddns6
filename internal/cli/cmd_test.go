@@ -54,6 +54,21 @@ func TestBuildDomains_EmptySubdomains(t *testing.T) {
 	}
 }
 
+// TestBuildDomains_Dedup 验证空串规范为 "@"，重复子域名按规范化名去重并保留首次顺序。
+func TestBuildDomains_Dedup(t *testing.T) {
+
+	domains := buildDomains("example.com", []string{"www", "", "@", "api", "www"}, 600)
+	if len(domains) != 3 {
+		t.Fatalf("期望 3 个域名（去重后）, 得到 %d", len(domains))
+	}
+	want := []string{"www", "@", "api"}
+	for i, sub := range want {
+		if domains[i].SubDomain != sub {
+			t.Errorf("domains[%d].SubDomain = %q, 期望 %q", i, domains[i].SubDomain, sub)
+		}
+	}
+}
+
 // TestBuildDomains_ZeroTTL 验证 TTL=0 原样写入，不做默认替换。
 func TestBuildDomains_ZeroTTL(t *testing.T) {
 
@@ -330,17 +345,24 @@ func TestCreateDomainConfigs_Success(t *testing.T) {
 	}
 }
 
-// TestUpdateOnlyProviders 验证 duckdns/he/noip 与 noListClean 标记一致。
+// TestUpdateOnlyProviders 验证工厂表 noListClean 与 isUpdateOnlyProvider 一致。
 func TestUpdateOnlyProviders(t *testing.T) {
-	expected := []string{"duckdns", "he", "noip"}
-	for _, name := range expected {
-		if !isUpdateOnlyProvider(name) {
-			t.Errorf("isUpdateOnlyProvider(%q) 应为 true", name)
+	var marked []string
+	for _, p := range providerFactories {
+		if p.noListClean {
+			marked = append(marked, p.name)
+		}
+		if got := isUpdateOnlyProvider(p.name); got != p.noListClean {
+			t.Errorf("isUpdateOnlyProvider(%q)=%v, 与 noListClean=%v 不一致", p.name, got, p.noListClean)
 		}
 	}
-	for _, name := range []string{"tencent", "cloudflare", "alicloud", "godaddy"} {
-		if isUpdateOnlyProvider(name) {
-			t.Errorf("isUpdateOnlyProvider(%q) 应为 false", name)
+	if len(marked) == 0 {
+		t.Fatal("期望至少一家 update-only 运营商")
+	}
+	// 已知集合须全部出现，防止漏标
+	for _, name := range []string{"duckdns", "he", "noip", "dnsexit"} {
+		if !isUpdateOnlyProvider(name) {
+			t.Errorf("isUpdateOnlyProvider(%q) 应为 true", name)
 		}
 	}
 }

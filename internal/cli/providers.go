@@ -1,6 +1,6 @@
 package cli
 
-// 本文件集中定义并注册 23 家 DNS 运营商工厂，供 run / records / clean / init 复用。
+// 本文件集中定义并注册全部 DNS 运营商工厂（与 len(providerFactories) 一致），供 run / records / clean / init 复用。
 //
 // 新增运营商步骤：
 //  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider
@@ -25,10 +25,13 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/cloudflare"
 	"github.com/notes-bin/ddns6/internal/providers/desec"
 	"github.com/notes-bin/ddns6/internal/providers/digitalocean"
+	"github.com/notes-bin/ddns6/internal/providers/dnsexit"
+	"github.com/notes-bin/ddns6/internal/providers/dnsimple"
 	"github.com/notes-bin/ddns6/internal/providers/dnspod"
 	"github.com/notes-bin/ddns6/internal/providers/dpi"
 	"github.com/notes-bin/ddns6/internal/providers/duckdns"
 	"github.com/notes-bin/ddns6/internal/providers/dynv6"
+	"github.com/notes-bin/ddns6/internal/providers/exoscale"
 	"github.com/notes-bin/ddns6/internal/providers/gcloud"
 	"github.com/notes-bin/ddns6/internal/providers/godaddy"
 	"github.com/notes-bin/ddns6/internal/providers/he"
@@ -41,6 +44,8 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/noip"
 	"github.com/notes-bin/ddns6/internal/providers/porkbun"
 	"github.com/notes-bin/ddns6/internal/providers/tencent"
+	"github.com/notes-bin/ddns6/internal/providers/vercel"
+	"github.com/notes-bin/ddns6/internal/providers/vultr"
 )
 
 // providerFlag 描述单个运营商认证/选项 flag 的名称与帮助文案。
@@ -63,6 +68,15 @@ type providerFactory struct {
 	fromConfig  func(cfg *config.Config) (ddns.DNSProvider, error)
 }
 
+// runWithClient 先 createDomainConfigs，再构造 Provider。
+func runWithClient(cmd *cobra.Command, newClient func() ddns.DNSProvider) ([]*ddns.Domain, ddns.DNSProvider, error) {
+	domains, err := createDomainConfigs(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	return domains, newClient(), nil
+}
+
 // isUpdateOnlyProvider 判断运营商 API 是否仅支持更新（无 records/clean）。
 // 以 providerFactories.noListClean 为单一真相，避免与独立 map 双维护。
 func isUpdateOnlyProvider(name string) bool {
@@ -77,7 +91,7 @@ func isUpdateOnlyProvider(name string) bool {
 // serviceRunner 启动 DDNS 服务；测试可替换，避免真实网络与长阻塞。
 var serviceRunner = ddns.RunService
 
-// providerFactories 是全部 23 家运营商的工厂表；注册与配置模式均依赖此表。
+// providerFactories 是全部运营商的工厂表（与 len(providerFactories) 一致，当前 28 家）；注册与配置模式均依赖此表。
 var providerFactories = []providerFactory{
 	{
 		name: "tencent", short: "Tencent Cloud DNS (DNSPod API v3) - 需 --secret-id 和 --secret-key",
@@ -86,11 +100,9 @@ var providerFactories = []providerFactory{
 			{name: "secret-key", usage: "Tencent Cloud SecretKey (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, tencent.NewClient(getString(cmd, "secret-id"), getString(cmd, "secret-key")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return tencent.NewClient(getString(cmd, "secret-id"), getString(cmd, "secret-key"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return tencent.NewClient(cfg.Auth["secret_id"], cfg.Auth["secret_key"]), nil
@@ -102,11 +114,9 @@ var providerFactories = []providerFactory{
 			{name: "api-token", usage: "Cloudflare API Token (必填，需具有 DNS:Edit 权限)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, cloudflare.NewClient(cloudflare.WithAPIToken(getString(cmd, "api-token"))), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return cloudflare.NewClient(cloudflare.WithAPIToken(getString(cmd, "api-token")))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return cloudflare.NewClient(cloudflare.WithAPIToken(cfg.Auth["api_token"])), nil
@@ -120,15 +130,13 @@ var providerFactories = []providerFactory{
 			{name: "sign-version", usage: "签名版本：v3（默认，ACS3-HMAC-SHA256）或 v1（HMAC-SHA1）", optional: true},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			opts := []alicloud.Option{}
-			if sv := getString(cmd, "sign-version"); sv != "" {
-				opts = append(opts, alicloud.WithSignVersion(sv))
-			}
-			return domains, alicloud.NewClient(getString(cmd, "access-key-id"), getString(cmd, "access-key-secret"), opts...), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				opts := []alicloud.Option{}
+				if sv := getString(cmd, "sign-version"); sv != "" {
+					opts = append(opts, alicloud.WithSignVersion(sv))
+				}
+				return alicloud.NewClient(getString(cmd, "access-key-id"), getString(cmd, "access-key-secret"), opts...)
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			opts := []alicloud.Option{}
@@ -145,11 +153,9 @@ var providerFactories = []providerFactory{
 			{name: "api-secret", usage: "GoDaddy API Secret (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, godaddy.NewClient(getString(cmd, "api-key"), getString(cmd, "api-secret")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return godaddy.NewClient(getString(cmd, "api-key"), getString(cmd, "api-secret"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return godaddy.NewClient(cfg.Auth["api_key"], cfg.Auth["api_secret"]), nil
@@ -162,11 +168,9 @@ var providerFactories = []providerFactory{
 			{name: "secret-key", usage: "Huawei Cloud Secret Key (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, huaweicloud.NewClient(getString(cmd, "access-key"), getString(cmd, "secret-key")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return huaweicloud.NewClient(getString(cmd, "access-key"), getString(cmd, "secret-key"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return huaweicloud.NewClient(cfg.Auth["access_key"], cfg.Auth["secret_key"]), nil
@@ -179,11 +183,9 @@ var providerFactories = []providerFactory{
 		},
 		noListClean: true,
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, duckdns.NewClient(getString(cmd, "token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return duckdns.NewClient(getString(cmd, "token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return duckdns.NewClient(cfg.Auth["token"]), nil
@@ -197,11 +199,9 @@ var providerFactories = []providerFactory{
 		},
 		noListClean: true,
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, noip.NewClient(getString(cmd, "username"), getString(cmd, "password")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return noip.NewClient(getString(cmd, "username"), getString(cmd, "password"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return noip.NewClient(cfg.Auth["username"], cfg.Auth["password"]), nil
@@ -214,11 +214,9 @@ var providerFactories = []providerFactory{
 		},
 		noListClean: true,
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, he.NewClient(getString(cmd, "password")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return he.NewClient(getString(cmd, "password"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return he.NewClient(cfg.Auth["password"]), nil
@@ -230,11 +228,9 @@ var providerFactories = []providerFactory{
 			{name: "token", usage: "Dynv6 API Token (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, dynv6.NewClient(getString(cmd, "token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return dynv6.NewClient(getString(cmd, "token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return dynv6.NewClient(cfg.Auth["token"]), nil
@@ -247,11 +243,9 @@ var providerFactories = []providerFactory{
 			{name: "api-secret", usage: "Porkbun Secret API Key (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, porkbun.NewClient(getString(cmd, "api-key"), getString(cmd, "api-secret")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return porkbun.NewClient(getString(cmd, "api-key"), getString(cmd, "api-secret"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return porkbun.NewClient(cfg.Auth["api_key"], cfg.Auth["api_secret"]), nil
@@ -263,11 +257,9 @@ var providerFactories = []providerFactory{
 			{name: "token", usage: "DigitalOcean API Token (必填，需具有 write 权限)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, digitalocean.NewClient(getString(cmd, "token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return digitalocean.NewClient(getString(cmd, "token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return digitalocean.NewClient(cfg.Auth["token"]), nil
@@ -280,11 +272,9 @@ var providerFactories = []providerFactory{
 			{name: "secret-key", usage: "Baidu Cloud Secret Key (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, baiducloud.NewClient(getString(cmd, "access-key"), getString(cmd, "secret-key")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return baiducloud.NewClient(getString(cmd, "access-key"), getString(cmd, "secret-key"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return baiducloud.NewClient(cfg.Auth["access_key"], cfg.Auth["secret_key"]), nil
@@ -296,11 +286,9 @@ var providerFactories = []providerFactory{
 			{name: "login-token", usage: "DNSPod Login Token (必填，格式: ID,Token)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, dnspod.NewClient(getString(cmd, "login-token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return dnspod.NewClient(getString(cmd, "login-token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return dnspod.NewClient(cfg.Auth["login_token"]), nil
@@ -312,11 +300,9 @@ var providerFactories = []providerFactory{
 			{name: "token", usage: "deSEC API Token (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, desec.NewClient(getString(cmd, "token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return desec.NewClient(getString(cmd, "token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return desec.NewClient(cfg.Auth["token"]), nil
@@ -328,11 +314,9 @@ var providerFactories = []providerFactory{
 			{name: "api-key", usage: "Linode Personal Access Token (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, linode.NewClient(getString(cmd, "api-key")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return linode.NewClient(getString(cmd, "api-key"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return linode.NewClient(cfg.Auth["api_key"]), nil
@@ -344,11 +328,9 @@ var providerFactories = []providerFactory{
 			{name: "api-key", usage: "NameSilo API Key (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, namesilo.NewClient(getString(cmd, "api-key")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return namesilo.NewClient(getString(cmd, "api-key"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return namesilo.NewClient(cfg.Auth["api_key"]), nil
@@ -361,11 +343,9 @@ var providerFactories = []providerFactory{
 			{name: "secret", usage: "IONOS API Key Secret (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, ionos.NewClient(getString(cmd, "prefix"), getString(cmd, "secret")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return ionos.NewClient(getString(cmd, "prefix"), getString(cmd, "secret"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return ionos.NewClient(cfg.Auth["prefix"], cfg.Auth["secret"]), nil
@@ -377,11 +357,9 @@ var providerFactories = []providerFactory{
 			{name: "token", usage: "Hetzner Cloud API Token (必填，需 DNS 权限)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, hetzner.NewClient(getString(cmd, "token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return hetzner.NewClient(getString(cmd, "token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return hetzner.NewClient(cfg.Auth["token"]), nil
@@ -395,15 +373,13 @@ var providerFactories = []providerFactory{
 			{name: "session-token", usage: "AWS Session Token（可选，IAM Role/STS）", optional: true},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			opts := []aws.Option{}
-			if tok := getString(cmd, "session-token"); tok != "" {
-				opts = append(opts, aws.WithSessionToken(tok))
-			}
-			return domains, aws.NewClient(getString(cmd, "access-key-id"), getString(cmd, "secret-access-key"), opts...), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				opts := []aws.Option{}
+				if tok := getString(cmd, "session-token"); tok != "" {
+					opts = append(opts, aws.WithSessionToken(tok))
+				}
+				return aws.NewClient(getString(cmd, "access-key-id"), getString(cmd, "secret-access-key"), opts...)
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			opts := []aws.Option{}
@@ -420,11 +396,9 @@ var providerFactories = []providerFactory{
 			{name: "access-token", usage: "OAuth2 Access Token (必填，可用 gcloud auth print-access-token 获取)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, gcloud.NewClient(getString(cmd, "project"), getString(cmd, "access-token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return gcloud.NewClient(getString(cmd, "project"), getString(cmd, "access-token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return gcloud.NewClient(cfg.Auth["project"], cfg.Auth["access_token"]), nil
@@ -439,16 +413,14 @@ var providerFactories = []providerFactory{
 			{name: "client-secret", usage: "Azure Client Secret (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, azure.NewClient(
-				getString(cmd, "subscription-id"),
-				getString(cmd, "tenant-id"),
-				getString(cmd, "client-id"),
-				getString(cmd, "client-secret"),
-			), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return azure.NewClient(
+					getString(cmd, "subscription-id"),
+					getString(cmd, "tenant-id"),
+					getString(cmd, "client-id"),
+					getString(cmd, "client-secret"),
+				)
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return azure.NewClient(
@@ -467,15 +439,13 @@ var providerFactories = []providerFactory{
 			{name: "client-ip", usage: "Namecheap API 白名单 IP (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, namecheap.NewClient(
-				getString(cmd, "api-key"),
-				getString(cmd, "username"),
-				getString(cmd, "client-ip"),
-			), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return namecheap.NewClient(
+					getString(cmd, "api-key"),
+					getString(cmd, "username"),
+					getString(cmd, "client-ip"),
+				)
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return namecheap.NewClient(cfg.Auth["api_key"], cfg.Auth["username"], cfg.Auth["client_ip"]), nil
@@ -487,14 +457,93 @@ var providerFactories = []providerFactory{
 			{name: "login-token", usage: "DNSPod 国际版 Login Token，格式 ID,Key (必填)"},
 		},
 		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
-			domains, err := createDomainConfigs(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
-			return domains, dpi.NewClient(getString(cmd, "login-token")), nil
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return dpi.NewClient(getString(cmd, "login-token"))
+			})
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return dpi.NewClient(cfg.Auth["login_token"]), nil
+		},
+	},
+	{
+		name: "dnsexit", short: "DNSExit - 需 --api-key",
+		flags: []providerFlag{
+			{name: "api-key", usage: "DNSExit API Key (必填)"},
+		},
+		noListClean: true, // API 无查询列表，仅 add/update/delete
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return dnsexit.NewClient(getString(cmd, "api-key"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return dnsexit.NewClient(cfg.Auth["api_key"]), nil
+		},
+	},
+	{
+		name: "dnsimple", short: "DNSimple - 需 --oauth-token",
+		flags: []providerFlag{
+			{name: "oauth-token", usage: "DNSimple OAuth Token (必填)"},
+			{name: "account-id", usage: "DNSimple Account ID (可选，仅当 token 可访问多个账户时需要)", optional: true},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				opts := []dnsimple.Option{}
+				if aid := getString(cmd, "account-id"); aid != "" {
+					opts = append(opts, dnsimple.WithAccountID(aid))
+				}
+				return dnsimple.NewClient(getString(cmd, "oauth-token"), opts...)
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			opts := []dnsimple.Option{}
+			if aid, ok := cfg.Auth["account_id"]; ok && aid != "" {
+				opts = append(opts, dnsimple.WithAccountID(aid))
+			}
+			return dnsimple.NewClient(cfg.Auth["oauth_token"], opts...), nil
+		},
+	},
+	{
+		name: "exoscale", short: "Exoscale - 需 --api-key 和 --secret-key",
+		flags: []providerFlag{
+			{name: "api-key", usage: "Exoscale API Key (必填)"},
+			{name: "secret-key", usage: "Exoscale Secret Key (必填)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return exoscale.NewClient(getString(cmd, "api-key"), getString(cmd, "secret-key"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return exoscale.NewClient(cfg.Auth["api_key"], cfg.Auth["secret_key"]), nil
+		},
+	},
+	{
+		name: "vercel", short: "Vercel - 需 --token",
+		flags: []providerFlag{
+			{name: "token", usage: "Vercel API Token (必填)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return vercel.NewClient(getString(cmd, "token"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return vercel.NewClient(cfg.Auth["token"]), nil
+		},
+	},
+	{
+		name: "vultr", short: "Vultr - 需 --api-key",
+		flags: []providerFlag{
+			{name: "api-key", usage: "Vultr API Key (必填)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return vultr.NewClient(getString(cmd, "api-key"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return vultr.NewClient(cfg.Auth["api_key"]), nil
 		},
 	},
 }
@@ -712,7 +761,17 @@ func runServiceFromConfigHandler(cmd *cobra.Command, cfg *config.Config, domains
 		}
 	}
 
-	return serviceRunner(domains, p, interval, ddns.DefaultIPv6Fetchers(), iface, getString(cmd, "metrics-addr"))
+	metricsAddr := cfg.MetricsAddr
+	if cmd != nil && cmd.Flags().Changed("metrics-addr") {
+		if v, err := cmd.Flags().GetString("metrics-addr"); err == nil {
+			metricsAddr = v
+		}
+	} else if metricsAddr == "" && cmd != nil {
+		// 未在配置中设置时，仍可读 flag/env 默认绑定值
+		metricsAddr = getString(cmd, "metrics-addr")
+	}
+
+	return serviceRunner(domains, p, interval, ddns.DefaultIPv6Fetchers(), iface, metricsAddr)
 }
 
 // createProviderFromConfig 按 cfg.Provider 在工厂表中查找并调用 fromConfig。
@@ -807,17 +866,19 @@ func createDomainConfigs(cmd *cobra.Command) ([]*ddns.Domain, error) {
 	return buildDomains(domainName, subdomains, ttl), nil
 }
 
-// buildDomains 为每个子域名生成 Type=AAAA 的 Domain；TTL 原样写入，不做默认替换。
+// buildDomains 为每个子域名生成 Type=AAAA 的 Domain；空串规范为 "@"，按规范化名去重并保留首次顺序。
 func buildDomains(domain string, subdomains []string, ttl int) []*ddns.Domain {
-
-	domains := make([]*ddns.Domain, len(subdomains))
-	for i, sd := range subdomains {
-		domains[i] = &ddns.Domain{
-			Type:      "AAAA",
-			Domain:    domain,
-			SubDomain: sd,
-			TTL:       ttl,
+	seen := make(map[string]struct{}, len(subdomains))
+	out := make([]*ddns.Domain, 0, len(subdomains))
+	for _, sd := range subdomains {
+		if sd == "" {
+			sd = "@"
 		}
+		if _, ok := seen[sd]; ok {
+			continue
+		}
+		seen[sd] = struct{}{}
+		out = append(out, &ddns.Domain{Type: "AAAA", Domain: domain, SubDomain: sd, TTL: ttl})
 	}
-	return domains
+	return out
 }

@@ -15,6 +15,7 @@
 //	interval: 10m              # 可选：非 Linux 轮询间隔（默认 5m）
 //	interface: ppp0            # 可选：监听的网络接口（仅 Linux Netlink）
 //	ttl: 600                   # 可选：DNS 记录 TTL（默认 600）
+//	metrics_addr: 127.0.0.1:9090  # 可选：Prometheus /metrics（仅 loopback）
 package config
 
 import (
@@ -29,11 +30,12 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/notes-bin/ddns6/internal/ddns"
 	"gopkg.in/yaml.v3"
 )
 
-// DefaultTTL 为 DNS 记录默认 TTL（秒）；与 ddns.DefaultTTL 保持同值。
-const DefaultTTL = 600
+// DefaultTTL 为 DNS 记录默认 TTL（秒），与编排层共用单一来源。
+const DefaultTTL = ddns.DefaultTTL
 
 // yamlScalar 将字符串编码为可安全嵌入模板的 YAML 标量（含引号）。
 func yamlScalar(s string) string {
@@ -51,9 +53,10 @@ type Config struct {
 	Auth       map[string]string `yaml:"auth"`                // 必填：运营商认证凭据（字段因运营商而异）
 	Domain     string            `yaml:"domain"`              // 必填：根域名（如 example.com）
 	Subdomains []string          `yaml:"subdomains"`          // 必填：子域名列表（如 ["www", "@"]）
-	Interval   string            `yaml:"interval"`            // 可选：非 Linux 轮询间隔字符串（如 "10m"，默认 5m）
-	Interface  string            `yaml:"interface,omitempty"` // 可选：监听的网络接口（仅 Linux Netlink）
-	TTL        int               `yaml:"ttl,omitempty"`       // 可选：DNS 记录 TTL 秒数（默认 600）
+	Interval    string            `yaml:"interval"`                 // 可选：非 Linux 轮询间隔字符串（如 "10m"，默认 5m）
+	Interface   string            `yaml:"interface,omitempty"`      // 可选：监听的网络接口（仅 Linux Netlink）
+	TTL         int               `yaml:"ttl,omitempty"`            // 可选：DNS 记录 TTL 秒数（默认 600）
+	MetricsAddr string            `yaml:"metrics_addr,omitempty"`   // 可选：Prometheus /metrics 监听地址（仅 loopback）
 }
 
 // ConfigDir 返回配置目录路径 ~/.ddns6。
@@ -159,9 +162,10 @@ type InitParams struct {
 	Auth       map[string]string // 认证凭据（如 secret_id, secret_key）
 	Domain     string
 	Subdomains []string
-	TTL        int
-	Interval   string
-	Interface  string
+	TTL         int
+	Interval    string
+	Interface   string
+	MetricsAddr string
 }
 
 // configTemplate 配置模板：有值字段写入配置，空值保留为注释示例。
@@ -208,6 +212,9 @@ subdomains:{{if .Subdomains}}{{range .Subdomains}}
 
 # 可选：DNS 记录 TTL，单位秒，默认 600
 {{if .TTL}}ttl: {{.TTL}}{{else}}# ttl: 600{{end}}
+
+# 可选：Prometheus /metrics 监听地址（仅 loopback，如 127.0.0.1:9090；空则禁用）
+{{if .MetricsAddr}}metrics_addr: {{yamlScalar .MetricsAddr}}{{else}}# metrics_addr: 127.0.0.1:9090{{end}}
 `
 
 // Generate 创建 ~/.ddns6/ 目录（0700）并写入 config.yaml（0600；已存在则拒绝覆盖）。
