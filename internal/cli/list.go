@@ -12,7 +12,7 @@ import (
 var listCmd = &cobra.Command{
 
 	Use:   "list",
-	Args:  cobra.NoArgs,
+	Args:  argsAllowOptionalHelp,
 	Short: "列出可用的 DNS 运营商",
 	Long: `列出 ddns6 当前支持的全部 DNS 运营商。
 
@@ -20,8 +20,12 @@ var listCmd = &cobra.Command{
 数据来自内置注册表，无需配置文件或网络。
 
 示例:
-  ddns6 list`,
+  ddns6 list
+  ddns6 list help`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if helpArgRequested(args) {
+			return cmd.Help()
+		}
 		fmt.Print(formatProviderList(providerFactories))
 		return nil
 	},

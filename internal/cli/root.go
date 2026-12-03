@@ -236,7 +236,10 @@ var initCmd = &cobra.Command{
   ddns6 run                           从配置文件读取并运行`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		fmt.Println("generating DDNS6 configuration file...")
+		// ddns6 init help → 显示 init 帮助，勿把 help 当成运营商名
+		if helpArgRequested(args) {
+			return cmd.Help()
+		}
 
 		domain, err := cmd.Flags().GetString("domain")
 		if err != nil {
@@ -273,7 +276,7 @@ var initCmd = &cobra.Command{
 			MetricsAddr: metricsAddr,
 		}
 
-		// 指定 provider 时校验名称，并收集非空认证 flag 写入 Auth（YAML 键用下划线）
+		// 先校验 provider，再打印 generating，避免无效名称仍输出成功语气日志
 		if len(args) > 0 {
 			provider := args[0]
 			var matched *providerFactory
@@ -298,6 +301,8 @@ var initCmd = &cobra.Command{
 				params.Auth = auth
 			}
 		}
+
+		fmt.Println("generating DDNS6 configuration file...")
 
 		if err := config.Generate(params); err != nil {
 			return fmt.Errorf("failed to generate config: %w", err)
@@ -367,10 +372,15 @@ var runCmd = &cobra.Command{
 var versionCmd = &cobra.Command{
 
 	Use:   "version",
+	Args:  argsAllowOptionalHelp,
 	Short: "显示版本信息",
 	Long:  `显示 ddns6 的版本、Git 提交和构建时间信息。`,
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if helpArgRequested(args) {
+			return cmd.Help()
+		}
 		printVersion()
+		return nil
 	},
 }
 
@@ -544,9 +554,19 @@ func doInitRootCmd() {
   ddns6 completion fish > ~/.config/fish/completions/ddns6.fish
 
   # PowerShell
-  ddns6 completion powershell > ddns6.ps1`,
-		Args: cobra.ExactArgs(1),
+  ddns6 completion powershell > ddns6.ps1
+
+也可用: ddns6 completion help`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if helpArgRequested(args) {
+				return cobra.MaximumNArgs(1)(cmd, args)
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if helpArgRequested(args) {
+				return cmd.Help()
+			}
 			switch args[0] {
 			case "bash":
 				return cmd.Root().GenBashCompletion(os.Stdout)

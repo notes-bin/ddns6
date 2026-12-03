@@ -38,7 +38,7 @@ var checkCmd = &cobra.Command{
   ddns6 check --debug tencent --domain example.com --secret-id xxx --secret-key yyy`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) > 0 && args[0] == "help" {
+		if helpArgRequested(args) {
 			return cmd.Help()
 		}
 

@@ -709,6 +709,22 @@ func requireFlags(cmd *cobra.Command, flags []providerFlag) error {
 
 // --- 配置文件模式 ---
 
+// helpArgRequested 判断位置参数是否为用户想看帮助（如 ddns6 init help / check help）。
+func helpArgRequested(args []string) bool {
+	return len(args) > 0 && args[0] == "help"
+}
+
+// argsAllowOptionalHelp 无业务参数的命令：允许 0 个参数，或单独一个 "help"。
+func argsAllowOptionalHelp(cmd *cobra.Command, args []string) error {
+	if helpArgRequested(args) {
+		if len(args) != 1 {
+			return fmt.Errorf("accepts at most one argument \"help\"")
+		}
+		return nil
+	}
+	return cobra.NoArgs(cmd, args)
+}
+
 // configModeExtraArgs 校验父命令（run/records/clean）在配置文件模式下的多余参数。
 //
 // 空 args 表示走配置文件；args[0]=="help" 表示应显示帮助（返回 showHelp=true）；
@@ -717,7 +733,7 @@ func configModeExtraArgs(args []string) (showHelp bool, err error) {
 	if len(args) == 0 {
 		return false, nil
 	}
-	if args[0] == "help" {
+	if helpArgRequested(args) {
 		return true, nil
 	}
 	return false, fmt.Errorf("unknown provider %q; run 'ddns6 list' to see available providers", args[0])
