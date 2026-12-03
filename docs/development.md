@@ -22,11 +22,14 @@ go version   # 应显示 go1.27.2 或更高
 
 | 命令 | 说明 |
 |------|------|
-| `make build` | 编译到 `bin/ddns6`，注入 Version / Commit / buildAt |
+| `make build` | 编译当前平台到 `bin/ddns6`，注入 Version / Commit / buildAt |
+| `make all` | 编译全部平台（等价于依次 `linux-build` + `mac-build` + `windows-build`） |
+| `make linux-build` | Linux amd64 + arm64 |
+| `make mac-build` | macOS amd64 + arm64 |
+| `make windows-build` | Windows amd64 + arm64（`.exe`） |
 | `make test` | `go test -v ./...` |
 | `make fmt` | `go fmt ./...` |
-| `make cross-build` | linux/amd64、darwin/amd64、darwin/arm64 |
-| `make release` | 交叉编译并打包到 `dist/`（`COPYFILE_DISABLE=1`，避免 macOS `._*` 元数据） |
+| `make release` | 全平台编译并打包到 `dist/`（`COPYFILE_DISABLE=1`，避免 macOS `._*` 元数据） |
 | `make install` | 安装到 `$GOPATH/bin` 或 `$GOBIN` |
 | `make run` / `make clean` / `make help` | 运行、清理 `bin/`+`dist/`、帮助 |
 

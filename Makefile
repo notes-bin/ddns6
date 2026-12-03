@@ -9,10 +9,10 @@ GO=go
 # COPYFILE_DISABLE=1 阻止 macOS 将 AppleDouble (._*) 与扩展属性写入归档
 TAR=COPYFILE_DISABLE=1 tar
 
-# 默认目标
-all: build
+# 默认目标：编译全部平台（linux / mac / windows）
+all: linux-build mac-build windows-build
 
-# 构建二进制文件到 bin/ 目录
+# 构建当前平台二进制到 bin/ 目录
 build: $(BIN_DIR)
 	$(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME) ./cmd/ddns6
 
@@ -38,29 +38,46 @@ clean:
 	rm -f *.tar.gz *.zip
 	$(GO) clean --cache --testcache
 
-# 交叉编译（与 .github/workflows/release.yml 平台矩阵对齐）
-cross-build: $(BIN_DIR)
+# Linux：amd64 + arm64
+linux-build: $(BIN_DIR)
 	GOOS=linux GOARCH=amd64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_linux_amd64 ./cmd/ddns6
 	GOOS=linux GOARCH=arm64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_linux_arm64 ./cmd/ddns6
+
+# macOS：amd64 + arm64
+mac-build: $(BIN_DIR)
 	GOOS=darwin GOARCH=amd64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_darwin_amd64 ./cmd/ddns6
 	GOOS=darwin GOARCH=arm64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_darwin_arm64 ./cmd/ddns6
 
+# Windows：amd64 + arm64
+windows-build: $(BIN_DIR)
+	GOOS=windows GOARCH=amd64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_windows_amd64.exe ./cmd/ddns6
+	GOOS=windows GOARCH=arm64 $(GO) build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)_windows_arm64.exe ./cmd/ddns6
+
 # 打包单个平台：二进制 + LICENSE + README → dist/
 # 用法: $(call pack-release,linux_amd64)
+#       $(call pack-release-win,windows_amd64)
 define pack-release
 	$(TAR) -czf $(DIST_DIR)/$(BINARY_NAME)_$(VERSION)_$(1).tar.gz \
 		-C $(BIN_DIR) $(BINARY_NAME)_$(1) \
 		-C $(CURDIR) LICENSE README.md
 endef
 
+define pack-release-win
+	$(TAR) -czf $(DIST_DIR)/$(BINARY_NAME)_$(VERSION)_$(1).tar.gz \
+		-C $(BIN_DIR) $(BINARY_NAME)_$(1).exe \
+		-C $(CURDIR) LICENSE README.md
+endef
+
 # 生成发布包（输出到 dist/，禁用 macOS 归档元数据）
 release: clean
-	$(MAKE) cross-build
+	$(MAKE) all
 	mkdir -p $(DIST_DIR)
 	$(call pack-release,linux_amd64)
 	$(call pack-release,linux_arm64)
 	$(call pack-release,darwin_amd64)
 	$(call pack-release,darwin_arm64)
+	$(call pack-release-win,windows_amd64)
+	$(call pack-release-win,windows_arm64)
 
 # Docker 构建
 docker-build:
@@ -102,15 +119,17 @@ fmt:
 # 显示帮助信息
 help:
 	@echo "Makefile 命令列表:"
-	@echo "  all         默认目标，等同于 build"
-	@echo "  build       构建到 bin/ddns6"
-	@echo "  install     安装到系统路径"
-	@echo "  run         构建并运行（bin/ddns6）"
-	@echo "  test        运行测试"
-	@echo "  clean       清理 bin/、dist/ 与缓存"
-	@echo "  cross-build 交叉编译"
-	@echo "  release     生成发布包到 dist/（禁用 macOS 元数据）"
-	@echo "  fmt         格式化代码"
+	@echo "  all           编译全部平台（linux + mac + windows）"
+	@echo "  build         构建当前平台到 bin/ddns6"
+	@echo "  linux-build   交叉编译 Linux（amd64 + arm64）"
+	@echo "  mac-build     交叉编译 macOS（amd64 + arm64）"
+	@echo "  windows-build 交叉编译 Windows（amd64 + arm64）"
+	@echo "  install       安装到系统路径"
+	@echo "  run           构建并运行（bin/ddns6）"
+	@echo "  test          运行测试"
+	@echo "  clean         清理 bin/、dist/ 与缓存"
+	@echo "  release       全平台编译并打包到 dist/"
+	@echo "  fmt           格式化代码"
 	@echo "  docker-build  构建 Docker 镜像"
 	@echo "  docker-run    直接运行容器（docker run --network host --cap-add=NET_ADMIN）"
 	@echo "  docker-up     启动容器（docker compose up -d）"
@@ -118,4 +137,4 @@ help:
 	@echo "  docker-down   停止并删除容器"
 	@echo "  help          显示帮助信息"
 
-.PHONY: all build install run test clean cross-build release docker-build docker-run docker-up docker-logs docker-down fmt help
+.PHONY: all build install run test clean linux-build mac-build windows-build release docker-build docker-run docker-up docker-logs docker-down fmt help
