@@ -189,6 +189,10 @@ func (c *Client) do(ctx context.Context, payload apiRequest, allowUnchanged bool
 		return fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("dnsexit api error: status %d, body: %s", resp.StatusCode, string(respBody))
+	}
+
 	var apiResp apiResponse
 	if err := json.Unmarshal(respBody, &apiResp); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
