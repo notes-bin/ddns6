@@ -200,6 +200,17 @@ func TestSyncAllDomains_MergesGetRecords(t *testing.T) {
 	}
 }
 
+// TestRunService_InvalidMetricsAddr 验证非法 metrics 地址在启动时 fail-fast。
+func TestRunService_InvalidMetricsAddr(t *testing.T) {
+	domains := []*Domain{{Domain: "example.com", SubDomain: "@", Type: "AAAA", TTL: 600}}
+	err := runService(t.Context(), domains, &mockProvider{}, time.Minute, []ipaddr.IPv6Fetcher{
+		&stubFetcher{ip: net.ParseIP("2001:db8::1")},
+	}, "", "0.0.0.0:9090")
+	if err == nil {
+		t.Fatal("非法 metrics 地址应返回错误")
+	}
+}
+
 // TestRunService_InitialFetchFailed 验证首次获取 IPv6 失败时立即返回。
 func TestRunService_InitialFetchFailed(t *testing.T) {
 	domains := []*Domain{{Domain: "example.com", SubDomain: "@", Type: "AAAA", TTL: 600}}

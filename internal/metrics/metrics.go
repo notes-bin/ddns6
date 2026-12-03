@@ -7,6 +7,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -86,8 +87,9 @@ func Handler() http.Handler {
 	})
 }
 
-// validateListenAddr 要求 metrics 仅绑定 loopback / localhost，防止误暴露公网。
-func validateListenAddr(addr string) error {
+// ValidateListenAddr 要求 metrics 仅绑定 loopback / localhost，防止误暴露公网。
+// 供启动路径 fail-fast 校验，避免非法地址时服务已跑而指标未启用。
+func ValidateListenAddr(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid metrics addr %q: %w", addr, err)
@@ -110,12 +112,12 @@ func validateListenAddr(addr string) error {
 
 // Serve 在 addr 上提供 /metrics，直到 ctx 取消。addr 为空则立即返回。
 //
-// 仅允许 loopback / localhost（validateListenAddr），避免误绑 0.0.0.0 暴露运营指标。
+// 仅允许 loopback / localhost（ValidateListenAddr），避免误绑 0.0.0.0 暴露运营指标。
 func Serve(ctx context.Context, addr string) error {
 	if addr == "" {
 		return nil
 	}
-	if err := validateListenAddr(addr); err != nil {
+	if err := ValidateListenAddr(addr); err != nil {
 		return err
 	}
 
@@ -151,7 +153,7 @@ func Serve(ctx context.Context, addr string) error {
 		_ = srv.Shutdown(shutdownCtx)
 		return nil
 	case err := <-errCh:
-		if err == nil || err == http.ErrServerClosed {
+		if err == nil || errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err

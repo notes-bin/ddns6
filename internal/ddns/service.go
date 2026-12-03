@@ -104,14 +104,22 @@ func RunService(domains []*Domain, p DNSProvider, interval time.Duration, fetche
 func runService(ctx context.Context, domains []*Domain, p DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
 	interval = normalizeInterval(interval)
 
+	// metrics 使用可独立取消的子 context，确保早期 return 也能收束 goroutine。
+	metricsCtx, metricsCancel := context.WithCancel(ctx)
+	defer metricsCancel()
+
 	var metricsWG sync.WaitGroup
 	if metricsAddr != "" {
+		if err := metrics.ValidateListenAddr(metricsAddr); err != nil {
+			return fmt.Errorf("invalid metrics addr: %w", err)
+		}
 		metricsWG.Go(func() {
-			if err := metrics.Serve(ctx, metricsAddr); err != nil {
+			if err := metrics.Serve(metricsCtx, metricsAddr); err != nil {
 				slog.Error("metrics server stopped", "module", "metrics", "err", httputil.ErrForLog(err))
 			}
 		})
 	}
+	defer metricsWG.Wait()
 
 	// 启动时立即做一次完整同步，避免等待首次 Netlink 事件或轮询周期
 	slog.Info("performing initial IPv6 address fetch", "module", "ddns")
@@ -165,7 +173,6 @@ func runService(ctx context.Context, domains []*Domain, p DNSProvider, interval 
 			done := make(chan struct{})
 			go func() {
 				syncWG.Wait()
-				metricsWG.Wait()
 				close(done)
 			}()
 			select {
