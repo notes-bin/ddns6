@@ -63,7 +63,7 @@ type providerFactory struct {
 	name        string
 	short       string
 	flags       []providerFlag
-	noListClean bool // 如 duckdns / he / noip：仅更新端点
+	noListClean bool // 无完整列表 API 时为 true（duckdns/he/noip/dnsexit）
 	run         func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error)
 	fromConfig  func(cfg *config.Config) (ddns.DNSProvider, error)
 }
@@ -91,7 +91,7 @@ func isUpdateOnlyProvider(name string) bool {
 // serviceRunner 启动 DDNS 服务；测试可替换，避免真实网络与长阻塞。
 var serviceRunner = ddns.RunService
 
-// providerFactories 是全部运营商的工厂表（与 len(providerFactories) 一致，当前 28 家）；注册与配置模式均依赖此表。
+// providerFactories 是全部运营商的工厂表；数量以 len(providerFactories) / ddns6 list 为准。
 var providerFactories = []providerFactory{
 	{
 		name: "tencent", short: "Tencent Cloud DNS (DNSPod API v3) - 需 --secret-id 和 --secret-key",

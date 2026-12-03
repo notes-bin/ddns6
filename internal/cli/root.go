@@ -231,12 +231,18 @@ var initCmd = &cobra.Command{
 			return fmt.Errorf("invalid --interface flag: %w", err)
 		}
 
+		metricsAddr, err := cmd.Flags().GetString("metrics-addr")
+		if err != nil {
+			return fmt.Errorf("invalid --metrics-addr flag: %w", err)
+		}
+
 		params := config.InitParams{
-			Domain:     domain,
-			Subdomains: subdomains,
-			TTL:        ttl,
-			Interval:   interval,
-			Interface:  iface,
+			Domain:      domain,
+			Subdomains:  subdomains,
+			TTL:         ttl,
+			Interval:    interval,
+			Interface:   iface,
+			MetricsAddr: metricsAddr,
 		}
 
 		// 指定 provider 时校验名称，并收集非空认证 flag 写入 Auth（YAML 键用下划线）
@@ -438,6 +444,7 @@ func doInitRootCmd() {
 	initCmd.Flags().Int("ttl", 0, "DNS 记录 TTL, 单位秒, 预填入配置文件")
 	initCmd.Flags().String("interval", "", "轮询间隔, 如 10m, 预填入配置文件")
 	initCmd.Flags().String("interface", "", "网络接口, 预填入配置文件")
+	initCmd.Flags().String("metrics-addr", "", "Prometheus /metrics 地址（仅 loopback）, 预填入配置文件")
 
 	// 合并各运营商认证 flag；同名只注册一次，避免 cobra 重复定义报错
 	seenInitFlag := make(map[string]bool)

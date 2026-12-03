@@ -30,12 +30,12 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/notes-bin/ddns6/internal/ddns"
 	"gopkg.in/yaml.v3"
 )
 
-// DefaultTTL 为 DNS 记录默认 TTL（秒），与编排层共用单一来源。
-const DefaultTTL = ddns.DefaultTTL
+// DefaultTTL 为 DNS 记录默认 TTL（秒）。
+// 须与 internal/ddns.DefaultTTL 保持同值（配置层不依赖编排层，避免 import 倒置）。
+const DefaultTTL = 600
 
 // yamlScalar 将字符串编码为可安全嵌入模板的 YAML 标量（含引号）。
 func yamlScalar(s string) string {
