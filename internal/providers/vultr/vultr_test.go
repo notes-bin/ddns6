@@ -2,6 +2,7 @@ package vultr
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,6 +45,9 @@ func TestClient_GetRecords(t *testing.T) {
 	if records[0].Name != "www.example.com" {
 		t.Errorf("expected www.example.com, got %s", records[0].Name)
 	}
+	if records[0].Zone != "example.com" {
+		t.Errorf("expected Zone example.com, got %s", records[0].Zone)
+	}
 }
 
 // TestClient_GetRecords_MultiPartTLD 验证多段 TLD 根域不误拆为末两段。
@@ -68,13 +72,32 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 	if len(records) != 1 || records[0].Name != "example.co.uk" {
 		t.Fatalf("unexpected records: %+v", records)
 	}
+	if records[0].Zone != "example.co.uk" {
+		t.Errorf("expected Zone example.co.uk, got %s", records[0].Zone)
+	}
 }
 
-// TestClient_AddRecord 验证 AddRecord 发送 POST 请求。
+// TestClient_AddRecord 验证 AddRecord 发送 POST 且 apex name 为空字符串。
 func TestClient_AddRecord(t *testing.T) {
+	var gotBody createRecordBody
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if err := json.Unmarshal(body, &gotBody); err != nil {
+			t.Fatalf("unmarshal body: %v", err)
+		}
+		// 创建体不应带空 id 字段
+		var raw map[string]any
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatalf("unmarshal raw: %v", err)
+		}
+		if _, hasID := raw["id"]; hasID {
+			t.Error("create body must not include id")
 		}
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]any{"record": domainRecord{ID: "rec-new"}})
@@ -82,9 +105,17 @@ func TestClient_AddRecord(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient("test-api-key", WithBaseURL(server.URL))
-	err := client.AddRecord(t.Context(), ddns.RecordInfo{Name: "www.example.com", Type: "AAAA", Value: "2001:db8::1", TTL: 600})
+	err := client.AddRecord(t.Context(), ddns.RecordInfo{
+		Name: "example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1", TTL: 600,
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotBody.Name != "" {
+		t.Errorf("expected empty apex name, got %q", gotBody.Name)
+	}
+	if gotBody.Type != "AAAA" || gotBody.Data != "2001:db8::1" {
+		t.Errorf("unexpected body: %+v", gotBody)
 	}
 }
 

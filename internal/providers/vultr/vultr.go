@@ -66,7 +66,7 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
-// domainRecord 表示 Vultr DNS 记录。
+// domainRecord 表示 Vultr DNS 记录（API 返回字段）。
 type domainRecord struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
@@ -75,18 +75,29 @@ type domainRecord struct {
 	TTL  int    `json:"ttl"`
 }
 
+// createRecordBody 创建 DNS 记录请求体（不含 id）。
+type createRecordBody struct {
+	Type string `json:"type"`
+	Name string `json:"name"`
+	Data string `json:"data"`
+	TTL  int    `json:"ttl"`
+}
+
 // AddRecord 添加 DNS 记录。
+// apex（SplitDomain 得到 "@"）时，请求 name 使用空字符串。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	domain, subDomain := domainutil.SplitDomain(record.Name, record.Zone)
-
-	dnsRecord := domainRecord{
-		Type: record.Type,
-		Name: subDomain,
-		Data: record.Value,
-		TTL:  ddns.RecordTTL(record.TTL),
+	name := subDomain
+	if name == "@" {
+		name = ""
 	}
 
-	body, err := json.Marshal(dnsRecord)
+	body, err := json.Marshal(createRecordBody{
+		Type: record.Type,
+		Name: name,
+		Data: record.Value,
+		TTL:  ddns.RecordTTL(record.TTL),
+	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal record: %w", err)
 	}
@@ -179,6 +190,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		result = append(result, ddns.RecordInfo{
 			ID:    r.ID,
 			Name:  recordName,
+			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Data,
 			TTL:   r.TTL,
