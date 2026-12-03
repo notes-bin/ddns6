@@ -47,9 +47,11 @@ go install github.com/notes-bin/ddns6/cmd/ddns6@latest
 ### 临时运行（命令行模式）
 
 ```bash
+# 可多次 --subdomain；同根域会合并为一次 GetRecords
 ddns6 run tencent \
   --domain example.com \
   --subdomain www \
+  --subdomain @ \
   --secret-id YOUR_SECRET_ID \
   --secret-key YOUR_SECRET_KEY
 ```
@@ -62,8 +64,10 @@ ddns6 run tencent \
 ddns6 init tencent \
   --domain example.com \
   --subdomain www \
+  --subdomain @ \
   --secret-id YOUR_SECRET_ID \
   --secret-key YOUR_SECRET_KEY
+# 可选：追加 --metrics-addr 127.0.0.1:9090
 
 chmod 700 ~/.ddns6
 chmod 600 ~/.ddns6/config.yaml   # init 已写 0600；过宽权限将拒绝加载
@@ -71,9 +75,9 @@ chmod 600 ~/.ddns6/config.yaml   # init 已写 0600；过宽权限将拒绝加�
 ddns6 run
 ```
 
-`ddns6 run`（不带 provider）时，**域名与子域名以配置文件为准**；命令行可覆盖 `--interval`、`--interface` 等运行参数。临时改域名请用带 provider 的命令行模式。
+`ddns6 run`（不带 provider）时，**域名与子域名以配置文件为准**；命令行可覆盖 `--interval`、`--interface`、`--metrics-addr` 等运行参数。临时改域名请用带 provider 的命令行模式。
 
-字段与权限见 [部署与运维](docs/deployment.md)。
+字段与权限见 [部署与运维](docs/deployment.md)；运营商认证字段见 [DNS 运营商](docs/providers.md)。
 
 ### 上线前检查
 
@@ -85,7 +89,7 @@ ddns6 check
 ddns6 check tencent --domain example.com --secret-id xxx --secret-key yyy
 ```
 
-`check` 只验证配置与 API，不修改 DNS 记录。`duckdns` / `he` / `noip` 仅提供更新接口，不支持经 API 做连通性探测。
+`check` 只验证配置与 API，不修改 DNS 记录。`duckdns` / `he` / `noip` / `dnsexit` 仅提供更新接口，不支持经 API 做连通性探测。
 
 ## 命令速查
 
@@ -105,7 +109,7 @@ ddns6 check tencent --domain example.com --secret-id xxx --secret-key yyy
 | 参数 | 环境变量 | 默认值 |
 |------|---------|--------|
 | `--domain` | `DDNS6_DOMAIN` | （空） |
-| `--subdomain` | `DDNS6_SUBDOMAIN` | `@` |
+| `--subdomain` | `DDNS6_SUBDOMAIN` | `@`（可多次指定） |
 | `--ttl` | `DDNS6_TTL` | `600` |
 | `--interval` | `DDNS6_INTERVAL` | `5m` |
 | `--interface` | `DDNS6_INTERFACE` | （空） |
