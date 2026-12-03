@@ -368,3 +368,69 @@ services:
   #     - --interface=${INTERFACE:-}
   #     - --ttl=${TTL:-600}
   #     - --interval=${INTERVAL:-5m}
+
+  # DNSExit（update-only，无 records/clean）
+  # ddns6-dnsexit:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - dnsexit
+  #     - --api-key=${DNSEXIT_API_KEY}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
+  # DNSimple
+  # ddns6-dnsimple:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - dnsimple
+  #     - --oauth-token=${DNSIMPLE_OAUTH_TOKEN}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
+  # Exoscale
+  # ddns6-exoscale:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - exoscale
+  #     - --api-key=${EXOSCALE_API_KEY}
+  #     - --secret-key=${EXOSCALE_SECRET_KEY}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
+  # Vercel
+  # ddns6-vercel:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - vercel
+  #     - --token=${VERCEL_TOKEN}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
+  # Vultr
+  # ddns6-vultr:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - vultr
+  #     - --api-key=${VULTR_API_KEY}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
