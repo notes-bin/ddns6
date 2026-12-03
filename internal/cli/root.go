@@ -147,7 +147,7 @@ var rootCmd = &cobra.Command{
   其他   仅按 --interval 轮询
 
 说明: 下方「选项」多为运行参数，新手按上面四步即可，不必先填齐所有 flag。
-更多: ddns6 run --help   ddns6 init --help`,
+更多: ddns6 help tencent   ddns6 run --help   ddns6 init --help`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// -V/--version 须在日志初始化前拦截，否则会先打开日志文件再退出
 		showV, err := cmd.Flags().GetBool("version")
@@ -395,6 +395,111 @@ var envFlagBindings = []struct {
 	{"metrics-addr", "string", "DDNS6_METRICS_ADDR"},
 }
 
+// providerHelpParents 单段运营商名在这些父命令下查找（run 优先，含认证 flag 说明）。
+var providerHelpParents = []string{"run", "records", "clean"}
+
+// newHelpCommand 实现可解析嵌套路径的 help，并支持运营商名快捷。
+func newHelpCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:                   "help [command]",
+		Short:                 "查看命令帮助",
+		DisableFlagsInUseLine: true,
+		Long: `查看任意子命令的帮助信息。
+
+示例:
+  ddns6 help run
+  ddns6 help run tencent
+  ddns6 help tencent             # 运营商快捷 → run/tencent（含必填认证参数）
+  ddns6 help check tencent       # check/init 无运营商子命令，同样落到 run/tencent 说明
+  ddns6 help records cloudflare
+  ddns6 run tencent --help`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, err := findHelpTarget(cmd.Root(), args)
+			if err != nil {
+				return err
+			}
+			return target.Help()
+		},
+	}
+}
+
+// findProviderUnder 在 parent/<name> 下查找运营商子命令。
+func findProviderUnder(root *cobra.Command, parent, name string) *cobra.Command {
+	found, rest, err := root.Find([]string{parent, name})
+	if err == nil && len(rest) == 0 && found != nil && found.Name() == name {
+		return found
+	}
+	return nil
+}
+
+// findHelpTarget 按参数路径查找帮助目标。
+//
+// 覆盖：
+//   - 顶级命令与 run/records/clean 下的运营商子命令
+//   - 单段运营商名快捷（默认 run/<name>）
+//   - check/init 使用位置参数而非子命令：help check|init <provider> → run/<provider>
+//   - completion 的 shell 参数不是子命令：help completion bash → completion 自身
+func findHelpTarget(root *cobra.Command, args []string) (*cobra.Command, error) {
+	if len(args) == 0 {
+		return root, nil
+	}
+
+	c, rest, err := root.Find(args)
+	if err == nil && len(rest) == 0 && c != nil {
+		return c, nil
+	}
+
+	// Find 停在父命令，rest 为未匹配段
+	if err == nil && c != nil && len(rest) > 0 {
+		// ddns6 help list help / help version help → 展示该命令自身帮助
+		if len(rest) == 1 && rest[0] == "help" {
+			return c, nil
+		}
+		switch c.Name() {
+		case "check", "init":
+			if len(rest) == 1 {
+				if found := findProviderUnder(root, "run", rest[0]); found != nil {
+					return found, nil
+				}
+			}
+		case "run", "records", "clean":
+			if len(rest) == 1 {
+				if found := findProviderUnder(root, c.Name(), rest[0]); found != nil {
+					return found, nil
+				}
+			}
+		case "completion":
+			return c, nil
+		}
+	}
+
+	// 单段：运营商快捷
+	if len(args) == 1 {
+		name := args[0]
+		for _, parent := range providerHelpParents {
+			if found := findProviderUnder(root, parent, name); found != nil {
+				return found, nil
+			}
+		}
+	}
+
+	// 显式两段 check|init <provider>（Find 失败时的兜底）
+	if len(args) == 2 {
+		switch args[0] {
+		case "check", "init":
+			if found := findProviderUnder(root, "run", args[1]); found != nil {
+				return found, nil
+			}
+		case "run", "records", "clean":
+			if found := findProviderUnder(root, args[0], args[1]); found != nil {
+				return found, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("unknown help topic %q\nRun 'ddns6 list' for providers; try 'ddns6 help <provider>' or 'ddns6 help run <provider>'", strings.Join(args, " "))
+}
+
 // initRootCmd 保证根命令只初始化一次，避免重复注册子命令。
 var initRootCmd = sync.OnceFunc(doInitRootCmd)
 
@@ -405,11 +510,7 @@ func doInitRootCmd() {
 	rootCmd.SetHelpTemplate(helpTemplate)
 
 	rootCmd.CompletionOptions.HiddenDefaultCmd = false
-	rootCmd.SetHelpCommand(&cobra.Command{
-		Use:   "help [command]",
-		Short: "查看命令帮助",
-		Long:  "查看 ddns6 及其子命令的帮助信息。",
-	})
+	rootCmd.SetHelpCommand(newHelpCommand())
 
 	rootCmd.PersistentFlags().BoolP("version", "V", false, "显示版本信息（版本号、Git 提交、构建时间）")
 
