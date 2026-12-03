@@ -137,9 +137,10 @@ func (c *Client) DeleteRecord(ctx context.Context, info ddns.RecordInfo) error {
 }
 
 // GetRecords 查询 DNS 记录。
-// 拉取 SLD.TLD 下全部主机后按类型过滤；子域非 "@" 时再按主机名精确过滤。
+// fulldomain 已是配置根域，以 zoneHint=fulldomain 拆 SLD/TLD；
+// 返回该 zone 下指定类型的全部主机（主机过滤由编排层完成）。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
-	sld, tld, sub, err := c.splitDomain(fulldomain, "")
+	sld, tld, _, err := c.splitDomain(fulldomain, fulldomain)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +154,6 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	result := make([]ddns.RecordInfo, 0, len(hosts))
 	for _, h := range hosts {
 		if recordType != "" && h.Type != recordType {
-			continue
-		}
-		if sub != "@" && !strings.EqualFold(h.Name, sub) {
 			continue
 		}
 		ttl, _ := strconv.Atoi(h.TTL)

@@ -35,15 +35,45 @@ func defaultHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// TestClient_GetRecords 验证 getHosts 解析；子域过滤后仅返回匹配主机。
+// TestClient_GetRecords 验证 getHosts 解析；入参为根域时返回该 type 全部主机。
 func TestClient_GetRecords(t *testing.T) {
 	client := newTestClient(t, defaultHandler)
-	records, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
+	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(records) != 1 || records[0].Value != "2001:db8::1" {
 		t.Fatalf("unexpected records: %+v", records)
+	}
+	if records[0].Zone != "example.com" {
+		t.Errorf("expected Zone example.com, got %s", records[0].Zone)
+	}
+}
+
+// TestClient_GetRecords_MultiPartTLD 验证根域 example.co.uk 请求正确 SLD/TLD，且多主机不被过滤。
+func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
+	const hostsXML = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult Domain="example.co.uk"><host HostId="1" Name="www" Type="AAAA" Address="2001:db8::1" MXPref="10" TTL="600"/><host HostId="2" Name="@" Type="AAAA" Address="2001:db8::2" MXPref="10" TTL="600"/><host HostId="3" Name="mail" Type="AAAA" Address="2001:db8::3" MXPref="10" TTL="600"/></DomainDNSGetHostsResult></CommandResponse></ApiResponse>`
+	var gotSLD, gotTLD string
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		gotSLD = q.Get("SLD")
+		gotTLD = q.Get("TLD")
+		fmt.Fprint(w, hostsXML)
+	})
+	records, err := client.GetRecords(t.Context(), "example.co.uk", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotSLD != "example" || gotTLD != "co.uk" {
+		t.Errorf("expected SLD=example TLD=co.uk, got SLD=%q TLD=%q", gotSLD, gotTLD)
+	}
+	if len(records) != 3 {
+		t.Fatalf("expected 3 records (no host filter), got %d: %+v", len(records), records)
+	}
+	for _, rec := range records {
+		if rec.Zone != "example.co.uk" {
+			t.Errorf("expected Zone example.co.uk, got %s", rec.Zone)
+		}
 	}
 }
 
@@ -133,7 +163,7 @@ func TestClient_ApiError(t *testing.T) {
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, errXML)
 	})
-	_, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
+	_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
