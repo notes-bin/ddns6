@@ -69,17 +69,15 @@ ddns6/
 │   └── ddns6/main.go                # 程序入口（仅调用 cli.Execute）
 ├── internal/
 │   ├── cli/                         # Cobra：run / init / check / list / records / clean …
-│   │   └── providers.go             # 23 家 providerFactories
+│   │   └── providers.go             # providerFactories（当前 28 家）
 │   ├── config/                      # 配置读写；Unix 0600 fail-closed
-│   ├── digest/                      # HMAC/SHA256 签名辅助
 │   ├── ddns/                        # 触发、单飞同步、records/clean
 │   ├── httputil/                    # HTTP 客户端、脱敏、有界读体
+│   ├── ipaddr/                      # IPv6 多源竞速
 │   ├── metrics/                     # 可选 loopback Prometheus
-│   ├── providers/                   # 各运营商 DNS API
-│   └── retry/                       # 指数退避重试（暂未接入调用方）
+│   └── providers/                   # 各运营商 DNS API
 ├── pkg/
-│   ├── domainutil/                  # SplitDomain、ZoneCandidates
-│   └── ipaddr/                      # IPv6 多源竞速
+│   └── domainutil/                  # SplitDomain、ZoneCandidates
 ├── docs/                            # 用户手册（不含 superpowers 流程稿）
 ├── .github/workflows/
 │   ├── test.yml

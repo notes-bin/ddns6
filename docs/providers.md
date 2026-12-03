@@ -14,7 +14,7 @@
 
 ## 对照表
 
-共 23 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` 一致。
+共 28 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
 
 | 运营商 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |--------|---------|---------|----------------------|---------------|------|
@@ -41,10 +41,15 @@
 | Azure DNS | `azure` | `--subscription-id` `--tenant-id` `--client-id` `--client-secret` | `subscription_id` `tenant_id` `client_id` `client_secret` | 支持 | Service Principal 四字段 |
 | Namecheap | `namecheap` | `--api-key` `--username` `--client-ip` | `api_key` `username` `client_ip` | 支持 | `client_ip` 须在 Namecheap API 白名单 |
 | DNSPod 国际版 | `dpi` | `--login-token` | `login_token` | 支持 | 格式 `ID,Key` |
+| DNSExit | `dnsexit` | `--api-key` | `api_key` | 受限 | JSON DNS API，无列表查询 |
+| DNSimple | `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | 可选 `--account-id` |
+| Exoscale | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | EXO2-HMAC-SHA256 |
+| Vercel | `vercel` | `--token` | `token` | 支持 | Vercel DNS REST API |
+| Vultr | `vultr` | `--api-key` | `api_key` | 支持 | Vultr DNS API v2 |
 
 ## 受限运营商
 
-`duckdns`、`he`、`noip` 的 API 仅提供更新接口。对这三家执行 `records` 或 `clean` 会返回错误，请在官网面板管理记录。
+`duckdns`、`he`、`noip`、`dnsexit` 的 API 无完整查询列表能力（仅更新或等价写操作）。对这些运营商执行 `records` 或 `clean` 会返回错误；`check` 亦不支持连通性探测。请在官网面板管理记录，或依赖 `run` 的冷启动强制推送。
 
 ## 配置示例
 
@@ -64,6 +69,7 @@ subdomains:                  # 子域名列表
 # ttl: 600                   # 可选，默认 600
 # interval: 5m               # 可选；非 Linux 轮询，或 Linux Netlink 回退时使用
 # interface: ppp0            # 可选，Linux Netlink 监听网卡
+# metrics_addr: 127.0.0.1:9090  # 可选，Prometheus（仅 loopback）
 ```
 
 建议目录与文件权限：

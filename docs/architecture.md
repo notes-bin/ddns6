@@ -40,7 +40,7 @@ flowchart TD
 | 批量查询 | `processor.go` | `records` / `clean` 按根域名分组查询 |
 | HTTP 工具 | `internal/httputil` | 安全客户端、脱敏、有界读体 |
 | 指标 | `internal/metrics` | 可选 loopback `/metrics` |
-| IPv6 | `pkg/ipaddr` | 多 Fetcher 竞速 |
+| IPv6 | `internal/ipaddr` | 多 Fetcher 竞速 |
 | 域名工具 | `pkg/domainutil` | `SplitDomain`、`ZoneCandidates` |
 | 运营商 | `internal/providers/*` | 各 DNS API；`GetRecords` 应对 root 返回 zone 内该类型全部记录 |
 
@@ -125,6 +125,6 @@ HTTP Fetcher 仅接受 2xx；DNS Fetcher 通过 UDP6 拨号取本地出口地址
 |------|-----|------|
 | Netlink 防抖 | 10s | `service_linux.go` |
 | 优雅关闭等待 | 5s | `service.go` |
-| IPv6 竞速超时 | 5s | `pkg/ipaddr/ipv6.go` |
+| IPv6 竞速超时 | 5s | `internal/ipaddr/ipv6.go` |
 | 默认轮询 | 5m | CLI / 配置 |
 | 默认 TTL | 600s | `types.go` `RecordTTL` |
