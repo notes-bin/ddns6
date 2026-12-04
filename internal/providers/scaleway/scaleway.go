@@ -1,6 +1,14 @@
 // Package scaleway 实现 Scaleway Domain DNS 的 ddns.DNSProvider。
 //
-// 使用 X-Auth-Token 调用 Domain DNS API v2beta1；zone 按列表 + ZoneCandidates 匹配。
+// 认证使用 HTTP 头 X-Auth-Token；API 为 Domain DNS v2beta1。
+//
+// 账户 dns-zones 与 zone 内 records 均分页拉取（page_size=100），再按 ZoneCandidates 匹配。
+//
+// 写操作走 PATCH /dns-zones/{zone}/records 的 changes：add / set / delete。
+//
+// set 与 delete 的 id_fields 仅序列化非空字段；有 record.ID 时优先按 id 定位。
+//
+// 相对主机名 apex 为空字符串。
 //
 // 构造：NewClient(token, opts…)。
 package scaleway
