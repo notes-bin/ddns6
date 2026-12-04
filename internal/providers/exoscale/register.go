@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "exoscale",
 		Short:      "Exoscale - 需 --api-key 和 --secret-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-key", Usage: "Exoscale API Key (必填)"},
 			{Name: "secret-key", Usage: "Exoscale Secret Key (必填)"},

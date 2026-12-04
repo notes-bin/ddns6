@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "simply",
 		Short:      "Simply.com - 需 --account --api-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "account", Usage: "Simply.com 账号名 (必填)"},
 			{Name: "api-key", Usage: "Simply.com API Key (必填)"},

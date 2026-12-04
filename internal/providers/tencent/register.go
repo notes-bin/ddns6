@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "tencent",
 		Short:      "Tencent Cloud DNS (DNSPod API v3) - 需 --secret-id 和 --secret-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "secret-id", Usage: "Tencent Cloud SecretID (必填，从 https://console.cloud.tencent.com/cam 获取)"},
 			{Name: "secret-key", Usage: "Tencent Cloud SecretKey (必填)"},

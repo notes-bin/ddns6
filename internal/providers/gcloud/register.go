@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "gcloud",
 		Short:      "Google Cloud DNS - 需 --project 和 --access-token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "project", Usage: "GCP 项目 ID (必填)"},
 			{Name: "access-token", Usage: "OAuth2 Access Token (必填，可用 gcloud auth print-access-token 获取)"},

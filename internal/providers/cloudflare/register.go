@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "cloudflare",
 		Short:      "Cloudflare DNS - 需 --api-token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-token", Usage: "Cloudflare API Token (必填，需具有 DNS:Edit 权限)"},
 		},

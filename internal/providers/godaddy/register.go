@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "godaddy",
 		Short:      "GoDaddy DNS - 需 --api-key 和 --api-secret",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-key", Usage: "GoDaddy API Key (必填，从 GoDaddy Developer Portal 获取)"},
 			{Name: "api-secret", Usage: "GoDaddy API Secret (必填)"},

@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "ionos",
 		Short:      "IONOS DNS - 需 --prefix 和 --secret",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "prefix", Usage: "IONOS API Key Prefix (必填)"},
 			{Name: "secret", Usage: "IONOS API Key Secret (必填)"},

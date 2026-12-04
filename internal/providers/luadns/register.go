@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "luadns",
 		Short:      "LuaDNS - 需 --email 与 --api-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "email", Usage: "LuaDNS 账号邮箱 (必填)"},
 			{Name: "api-key", Usage: "LuaDNS API Key (必填)"},

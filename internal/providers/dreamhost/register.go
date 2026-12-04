@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "dreamhost",
 		Short:      "DreamHost - 需 --api-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-key", Usage: "DreamHost API Key (必填，需 dns-* 权限)"},
 		},

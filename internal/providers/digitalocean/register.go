@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "digitalocean",
 		Short:      "DigitalOcean DNS API - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "DigitalOcean API Token (必填，需具有 write 权限)"},
 		},

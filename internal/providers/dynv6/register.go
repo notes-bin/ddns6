@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "dynv6",
 		Short:      "Dynv6 (free IPv6 DDNS) - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "Dynv6 API Token (必填)"},
 		},

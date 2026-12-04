@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "netlify",
 		Short:      "Netlify DNS - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "Netlify Personal Access Token (必填)"},
 		},

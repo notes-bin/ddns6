@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "gandi",
 		Short:      "Gandi LiveDNS - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "Gandi Personal Access Token (必填，Bearer)"},
 		},

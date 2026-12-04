@@ -32,7 +32,7 @@ func TestDocsSyncedWithRegistry(t *testing.T) {
 			t.Errorf("docs/providers.md 缺少运营商行: %s", p.Name)
 		}
 		wantRC := "| 支持 |"
-		if p.Capability == providerreg.UpdateOnly {
+		if p.Capability == providerreg.CapabilityUpdateOnly {
 			wantRC = "| 受限 |"
 		}
 		// 粗检：该行应含对应能力列

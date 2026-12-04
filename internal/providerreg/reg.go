@@ -1,7 +1,7 @@
 // Package providerreg 是 DNS 运营商的唯一注册表，与 Cobra / CLI 解耦。
 //
 // 各 internal/providers/<name> 在 init 中调用 Register，声明 Name、Flags、Capability 与 New。
-// Capability 为 Full 或 UpdateOnly，供 records/clean/check 与 list 派生行为。
+// Capability 为 CapabilityFull 或 CapabilityUpdateOnly，供 records/clean/check 与 list 派生行为。
 //
 // internal/providers/all 通过空白 import 触发全部自注册；
 // CLI 与 gendocs 只依赖本包与 all，不再维护巨型工厂表。
@@ -11,6 +11,7 @@ package providerreg
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -21,27 +22,31 @@ import (
 type Capability int
 
 const (
-	// Full 支持 Get/Add/Modify/Delete，可用于 run、records、clean、check。
-	Full Capability = iota
-	// UpdateOnly 仅支持更新类写操作；records/clean 占位报错，check 不走 GetRecords。
-	UpdateOnly
+	// CapabilityUnknown 为零值哨兵，表示未设置能力（Register 会拒绝）。
+	CapabilityUnknown Capability = iota
+	// CapabilityFull 支持 Get/Add/Modify/Delete，可用于 run、records、clean、check。
+	CapabilityFull
+	// CapabilityUpdateOnly 仅支持更新类写操作；records/clean 占位报错，check 不走 GetRecords。
+	CapabilityUpdateOnly
 )
 
 // String 返回能力的稳定英文标识（文档与 list 使用）。
 func (c Capability) String() string {
 	switch c {
-	case UpdateOnly:
+	case CapabilityFull:
+		return "full"
+	case CapabilityUpdateOnly:
 		return "update_only"
 	default:
-		return "full"
+		return "unknown"
 	}
 }
 
 // Flag 描述单个认证/选项 flag（CLI 为 kebab-case，配置 auth 为 snake_case）。
 type Flag struct {
-	Name     string // 如 secret-id
-	Usage    string
-	Optional bool // true 时 RequireAuth / CLI requireFlags 不强制非空
+	Name       string // 如 secret-id
+	Usage      string
+	IsOptional bool // true 时 RequireAuth / CLI requireFlags 不强制非空
 }
 
 // Descriptor 描述一家已注册的 DNS 运营商。
@@ -68,6 +73,9 @@ func Register(d Descriptor) {
 	if d.New == nil {
 		panic(fmt.Sprintf("providerreg: %s New is nil", d.Name))
 	}
+	if d.Capability != CapabilityFull && d.Capability != CapabilityUpdateOnly {
+		panic(fmt.Sprintf("providerreg: %s invalid Capability %d (want CapabilityFull or CapabilityUpdateOnly)", d.Name, d.Capability))
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if _, ok := byName[d.Name]; ok {
@@ -78,20 +86,28 @@ func Register(d Descriptor) {
 }
 
 // Lookup 按名称查找；未找到返回 false。
+// 返回的 Flags 为副本，调用方修改不影响注册表。
 func Lookup(name string) (Descriptor, bool) {
 	mu.RLock()
 	defer mu.RUnlock()
 	d, ok := byName[name]
-	return d, ok
+	if !ok {
+		return Descriptor{}, false
+	}
+	d.Flags = slices.Clone(d.Flags)
+	return d, true
 }
 
 // All 按注册顺序返回全部 Descriptor 副本。
+// 各条目的 Flags 均为独立副本，调用方修改不影响注册表。
 func All() []Descriptor {
 	mu.RLock()
 	defer mu.RUnlock()
 	out := make([]Descriptor, 0, len(order))
 	for _, name := range order {
-		out = append(out, byName[name])
+		d := byName[name]
+		d.Flags = slices.Clone(d.Flags)
+		out = append(out, d)
 	}
 	return out
 }
@@ -106,7 +122,7 @@ func Count() int {
 // IsUpdateOnly 判断是否为仅更新能力。
 func IsUpdateOnly(name string) bool {
 	d, ok := Lookup(name)
-	return ok && d.Capability == UpdateOnly
+	return ok && d.Capability == CapabilityUpdateOnly
 }
 
 // AuthKey 将 CLI flag 名转为配置 auth 键（secret-id → secret_id）。
@@ -117,7 +133,7 @@ func AuthKey(flagName string) string {
 // RequireAuth 校验必填认证字段非空（与 CLI requireFlags 规则对齐）。
 func RequireAuth(d Descriptor, auth map[string]string) error {
 	for _, f := range d.Flags {
-		if f.Optional {
+		if f.IsOptional {
 			continue
 		}
 		key := AuthKey(f.Name)
@@ -137,5 +153,9 @@ func NewFromAuth(name string, auth map[string]string) (ddns.DNSProvider, error) 
 	if err := RequireAuth(d, auth); err != nil {
 		return nil, err
 	}
-	return d.New(auth)
+	p, err := d.New(auth)
+	if err != nil {
+		return nil, fmt.Errorf("provider %s: %w", name, err)
+	}
+	return p, nil
 }

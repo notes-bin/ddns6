@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "ns1",
 		Short:      "NS1 (nsone.net) DNS - 需 --api-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-key", Usage: "NS1 API Key (必填，需 DNS 记录读写权限)"},
 		},

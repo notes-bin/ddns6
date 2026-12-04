@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "azure",
 		Short:      "Azure DNS - 需 --subscription-id、--tenant-id、--client-id、--client-secret",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "subscription-id", Usage: "Azure Subscription ID (必填)"},
 			{Name: "tenant-id", Usage: "Azure Tenant ID (必填)"},

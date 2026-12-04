@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "dpi",
 		Short:      "DNSPod.com 国际版 - 需 --login-token (ID,Key)",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "login-token", Usage: "DNSPod 国际版 Login Token，格式 ID,Key (必填)"},
 		},

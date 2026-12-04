@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "servercow",
 		Short:      "Servercow - 需 --username --password",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "username", Usage: "Servercow API 用户名 (必填)"},
 			{Name: "password", Usage: "Servercow API 密码 (必填)"},

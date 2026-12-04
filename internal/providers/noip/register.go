@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "noip",
 		Short:      "No-IP (classic DDNS) - 需 --username 和 --password",
-		Capability: providerreg.UpdateOnly,
+		Capability: providerreg.CapabilityUpdateOnly,
 		Flags: []providerreg.Flag{
 			{Name: "username", Usage: "No-IP Username (必填)"},
 			{Name: "password", Usage: "No-IP Password (必填)"},

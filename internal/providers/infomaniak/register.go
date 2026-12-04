@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "infomaniak",
 		Short:      "Infomaniak DNS - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "Infomaniak API Token (必填，需 domain:read / dns:read / dns:write)"},
 		},

@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "dnspod",
 		Short:      "DNSPod (legacy API) - 需 --login-token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "login-token", Usage: "DNSPod Login Token (必填，格式: ID,Token)"},
 		},

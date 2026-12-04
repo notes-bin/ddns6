@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "conoha",
 		Short:      "ConoHa - 需 --username、--password、--tenant-id、--identity-api",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "username", Usage: "ConoHa API 用户名 (必填)"},
 			{Name: "password", Usage: "ConoHa API 密码 (必填)"},

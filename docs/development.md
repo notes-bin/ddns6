@@ -91,14 +91,14 @@ ddns6/
 
 ### 入库标准
 
-- 官方 API 能支撑 AAAA **查/增/改/删**，或明确 **UpdateOnly**（如 duckdns）。
+- 官方 API 能支撑 AAAA **查/增/改/删**，或明确 **CapabilityUpdateOnly**（如 duckdns）。
 - acme.sh 仅作鉴权/endpoint 参考，不搬运 TXT 脚本。
 - 仅 TXT / 无文档支撑 AAAA 的不进主线（见 `docs/provider-candidates.md`）。
 
 ### 步骤
 
 1. **实现** `internal/providers/<name>/`：`DNSProvider` + httptest 单测；包注释写清认证、zone/apex、特殊语义。优先用 `httputil`、`domainutil`、`providerkit`。
-2. **注册** `register.go`：`providerreg.Register`，声明 `Full` 或 `UpdateOnly`；`New(auth map[string]string)` 用 snake_case 键。
+2. **注册** `register.go`：`providerreg.Register`，声明 `CapabilityFull` 或 `CapabilityUpdateOnly`；`New(auth map[string]string)` 用 snake_case 键。
 3. **汇总** 在 `internal/providers/all/all.go` 追加一行空白 import。
 4. **文档** `go generate ./internal/providerreg/...`；按需补 `docs/providers.md` 配置示例与 `.env.example` 注释。
 5. **候选表** 更新 `docs/provider-candidates.md`（`done` / 移出短名单）。

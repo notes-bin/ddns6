@@ -55,14 +55,14 @@ func renderTable(all []providerreg.Descriptor) string {
 	for _, p := range all {
 		var flags, keys []string
 		for _, f := range p.Flags {
-			if f.Optional {
+			if f.IsOptional {
 				continue
 			}
 			flags = append(flags, "`--"+f.Name+"`")
 			keys = append(keys, "`"+providerreg.AuthKey(f.Name)+"`")
 		}
 		rc := "支持"
-		if p.Capability == providerreg.UpdateOnly {
+		if p.Capability == providerreg.CapabilityUpdateOnly {
 			rc = "受限"
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s |\n",

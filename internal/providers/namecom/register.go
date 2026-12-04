@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "namecom",
 		Short:      "Name.com DNS (API v4) - 需 --username 和 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "username", Usage: "Name.com API 用户名 (必填)"},
 			{Name: "token", Usage: "Name.com API Token (必填，需将本机 IP 加入 API 白名单)"},

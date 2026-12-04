@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "he",
 		Short:      "Hurricane Electric DNS (free DNS hosting) - 需 --password",
-		Capability: providerreg.UpdateOnly,
+		Capability: providerreg.CapabilityUpdateOnly,
 		Flags: []providerreg.Flag{
 			{Name: "password", Usage: "HE DNS DDNS Key (必填，从 dns.he.net 获取)"},
 		},

@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "porkbun",
 		Short:      "Porkbun DNS API - 需 --api-key 和 --api-secret",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-key", Usage: "Porkbun API Key (必填)"},
 			{Name: "api-secret", Usage: "Porkbun Secret API Key (必填)"},

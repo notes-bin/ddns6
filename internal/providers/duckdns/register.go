@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "duckdns",
 		Short:      "DuckDNS (free DDNS) - 需 --token",
-		Capability: providerreg.UpdateOnly,
+		Capability: providerreg.CapabilityUpdateOnly,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "DuckDNS API Token (必填)"},
 		},

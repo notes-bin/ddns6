@@ -2,7 +2,7 @@
 
 本文对照 [acme.sh](https://github.com/acmesh-official/acme.sh) `dnsapi/`（参考鉴权与 endpoint，**不**搬运 TXT 脚本）与本仓库已接入名单，供分批扩展使用。
 
-**入库标准（严格）**：官方 API 须能支撑 AAAA 的查/增/改/删（或明确 UpdateOnly，如 duckdns）。仅 DNS-01 TXT 能力者标记为 `skip`，不进主线。
+**入库标准（严格）**：官方 API 须能支撑 AAAA 的查/增/改/删（或明确 CapabilityUpdateOnly，如 duckdns）。仅 DNS-01 TXT 能力者标记为 `skip`，不进主线。
 
 数据基准：acme.sh master ≈ 212 个 `dns_*.sh`；ddns6 已接入数以 `ddns6 list` / `providerreg` 为准（当前 **43**）。
 
@@ -23,9 +23,9 @@
 | `alicloud` | `dns_ali` | |
 | `godaddy` | `dns_gd` | |
 | `huaweicloud` | `dns_huaweicloud` / `dns_hw` | |
-| `duckdns` | `dns_duckdns` | UpdateOnly |
-| `noip` | `dns_noip` | UpdateOnly |
-| `he` | `dns_he` | UpdateOnly |
+| `duckdns` | `dns_duckdns` | CapabilityUpdateOnly |
+| `noip` | `dns_noip` | CapabilityUpdateOnly |
+| `he` | `dns_he` | CapabilityUpdateOnly |
 | `dynv6` | `dns_dynv6` | |
 | `porkbun` | `dns_porkbun` | |
 | `digitalocean` | `dns_dgon` | |
@@ -41,7 +41,7 @@
 | `azure` | `dns_azure` | |
 | `namecheap` | `dns_namecheap` | |
 | `dpi` | `dns_dpi` | |
-| `dnsexit` | `dns_dnsexit` | UpdateOnly |
+| `dnsexit` | `dns_dnsexit` | CapabilityUpdateOnly |
 | `dnsimple` | `dns_dnsimple` | |
 | `exoscale` | `dns_exoscale` | |
 | `vercel` | `dns_vercel` | |

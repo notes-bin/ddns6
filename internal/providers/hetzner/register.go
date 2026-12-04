@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "hetzner",
 		Short:      "Hetzner Cloud DNS - 需 --token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "token", Usage: "Hetzner Cloud API Token (必填，需 DNS 权限)"},
 		},

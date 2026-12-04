@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "arvan",
 		Short:      "ArvanCloud - 需 --api-token",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "api-token", Usage: "ArvanCloud API Token (必填，可带或不带 Apikey 前缀)"},
 		},

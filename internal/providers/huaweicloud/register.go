@@ -9,7 +9,7 @@ func init() {
 	providerreg.Register(providerreg.Descriptor{
 		Name:       "huaweicloud",
 		Short:      "Huawei Cloud DNS - 需 --access-key 和 --secret-key",
-		Capability: providerreg.Full,
+		Capability: providerreg.CapabilityFull,
 		Flags: []providerreg.Flag{
 			{Name: "access-key", Usage: "Huawei Cloud Access Key (必填，从 IAM 用户获取)"},
 			{Name: "secret-key", Usage: "Huawei Cloud Secret Key (必填)"},
