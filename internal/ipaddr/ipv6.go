@@ -1,12 +1,11 @@
-// Package ipaddr 提供本机公网 IPv6 地址获取。
+// Package ipaddr 负责发现本机可用于 DDNS 的公网 IPv6 地址。
 //
-// 入口为 IPv6Addr：对多个 IPv6Fetcher 随机打乱后并发竞速，取首个成功结果。
-// 内置 HTTPIPv6Fetcher（HTTP 纯文本端点）与 DNSFetcher（UDP6 拨号取本地地址）；
-// 库调用方也可传入 ddns.DefaultIPv6Fetchers()。
+// IPv6Addr 对传入的多个 IPv6Fetcher 随机打乱后并发竞速，返回首个成功且通过 IsPublicIPv6 校验的地址。
 //
-// 使用示例：
+// 内置实现：HTTPIPv6Fetcher（请求返回纯文本 IP 的 URL）、DNSFetcher（向指定 DNS 建 UDP6 连接读取本地地址）。
 //
-//	ctx := context.Background()
+// 示例：
+//
 //	ip, err := ipaddr.IPv6Addr(ctx,
 //	    ipaddr.NewHTTPIPv6Fetcher("https://6.ipw.cn"),
 //	    ipaddr.NewDNSFetcher("2001:4860:4860::8888"),

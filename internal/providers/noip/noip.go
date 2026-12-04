@@ -1,11 +1,10 @@
-// Package noip 实现 No-IP 免费 DDNS 更新接口。
+// Package noip 实现 No-IP 经典 DynDNS 更新接口的 ddns.DNSProvider。
 //
-// 认证方式：HTTP Basic Auth（用户名 + 密码）。
-// 必填参数：--username、--password
+// HTTP Basic Auth；仅 GET /nic/update，无 zone 列表 API。
 //
-// 经典 DynDNS 风格：仅 GET /nic/update；无 zone 列表、无 PathEscape 路径段、
-// GetRecords 恒为空、DeleteRecord 为有意空操作（no-op）。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
+// GetRecords 恒为空；DeleteRecord 为有意 no-op；ListsRemoteRecords()=false。
+//
+// 构造：NewClient(username, password, opts…)。
 package noip
 
 import (

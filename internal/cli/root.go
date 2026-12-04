@@ -1,53 +1,20 @@
-// Package cli 实现 ddns6 的 CLI 命令树与运营商注册。
+// Package cli 实现 ddns6 的命令行界面：Cobra 命令树、全局 flag、运营商工厂注册与执行入口。
 //
-// 对外入口为 Execute。子命令覆盖配置初始化、连通性检查、DDNS 运行、记录查询/删除，
-// 以及全部 DNS 运营商的认证参数工厂（见 providers.go，与 len(providerFactories) 一致）。
+// 进程入口 cmd/ddns6 仅调用 Execute。
 //
-// 命令结构：
+// DNS 同步由 internal/ddns 编排；各厂商客户端在 internal/providers。
 //
-//	ddns6
-//	├── init      生成 ~/.ddns6/config.yaml 配置文件模板
-//	├── version   显示版本信息
-//	├── help      查看命令帮助（cobra 内置）
-//	├── check     验证配置和 API 连通性
-//	├── completion 生成 Shell 自动补全脚本
-//	├── run       运行 DDNS 服务
-//	│   ├── tencent      腾讯云 DNSPod (API v3)
-//	│   ├── cloudflare   Cloudflare DNS
-//	│   ├── alicloud     阿里云 DNS
-//	│   ├── godaddy      GoDaddy DNS
-//	│   ├── huaweicloud  华为云 DNS
-//	│   ├── duckdns      DuckDNS (免费 DDNS)
-//	│   ├── noip         No-IP (经典 DDNS)
-//	│   ├── he           Hurricane Electric (免费 DNS 托管)
-//	│   ├── dynv6        Dynv6 (免费 IPv6 DDNS)
-//	│   ├── porkbun      Porkbun DNS API
-//	│   ├── digitalocean DigitalOcean DNS API
-//	│   ├── baiducloud   百度云 DNS
-//	│   ├── dnspod       DNSPod (旧版 API)
-//	│   ├── desec        deSEC.io DNS
-//	│   ├── linode       Linode (Akamai) DNS
-//	│   ├── namesilo     NameSilo DNS
-//	│   ├── ionos        IONOS DNS
-//	│   ├── hetzner      Hetzner Cloud DNS
-//	│   ├── aws          AWS Route 53
-//	│   ├── gcloud       Google Cloud DNS
-//	│   ├── azure        Azure DNS
-//	│   ├── namecheap    Namecheap DNS
-//	│   ├── dpi          DNSPod.com 国际版
-//	│   ├── dnsexit      DNSExit（无列表，update-only）
-//	│   ├── dnsimple     DNSimple
-//	│   ├── exoscale     Exoscale DNS
-//	│   ├── vercel       Vercel DNS
-//	│   └── vultr        Vultr DNS
-//	├── list                 列出可用 DNS 运营商
-//	├── records [provider]   列出 DNS 记录
-//	└── clean   [provider]   删除 DNS 记录
+// 顶层命令：init、check、run、list、records、clean、version、completion、help。
 //
-// 使用方式：
-//   - 临时运行: ddns6 run tencent --domain example.com --subdomain www --secret-id xxx --secret-key yyy
-//   - 长期运行: ddns6 init tencent --domain example.com --secret-id xxx --secret-key yyy -> ddns6 run
-//   - 查看帮助: ddns6 run tencent --help
+// run/records/clean 下按运营商挂子命令；认证 flag 与配置 Auth 的映射见 providers.go
+//（providerFactories，与 ddns6 list 一致）。
+//
+// 典型用法：
+//
+//	ddns6 list
+//	ddns6 help tencent
+//	ddns6 run tencent --domain example.com --subdomain www --secret-id … --secret-key …
+//	ddns6 init tencent --domain example.com && ddns6 run
 package cli
 
 import (

@@ -1,8 +1,8 @@
-// Package dnspod 实现 DNSPod 旧版 API（腾讯云 DNSPod 经典接口）。
+// Package dnspod 实现 DNSPod 旧版（dnsapi.cn）form API 的 ddns.DNSProvider。
 //
-// 认证方式：login_token（格式 "ID,Token"）。
-// 与 internal/providers/tencent（Tencent Cloud API v3）不同，本包调用 dnsapi.cn 的 form 接口。
-// 必填参数：--id、--token（组装为 login_token）。
+// 与 tencent 包（腾讯云 DNSPod API v3 / TC3）不同：本包使用 login_token 调用经典接口。
+//
+// 构造：NewClient(loginToken)，token 格式为 "ID,Token"。
 package dnspod
 
 import (

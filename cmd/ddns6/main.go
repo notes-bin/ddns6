@@ -1,7 +1,8 @@
-// Package main 是 ddns6 的程序入口。
+// Package main 是 ddns6 命令行程序的进程入口。
 //
-// 业务命令定义在 internal/cli；此处仅调用 cli.Execute，失败时以非零状态码退出。
-// 错误信息由 cli.Execute 统一打印，避免与 slog 重复输出。
+// 本文件不含业务逻辑：调用 internal/cli.Execute 解析并执行子命令。
+//
+// Execute 失败时以状态码 1 退出；错误文案由 cli 统一打印到 stderr，避免与 slog 重复。
 package main
 
 import (

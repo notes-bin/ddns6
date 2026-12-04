@@ -1,8 +1,10 @@
-// Package dpi 实现 DNSPod.com 国际版 API 服务。
+// Package dpi 实现 DNSPod.com 国际版 API 的 ddns.DNSProvider。
 //
-// 对应 acme.sh dns_dpi，API 基址为 https://api.dnspod.com。
-// 认证方式：API ID + Key，login_token 格式为 "ID,Key"。
-// 与 internal/providers/dnspod（dnsapi.cn 国内版）不同。
+// 基址为 https://api.dnspod.com；login_token 格式为 "ID,Key"。
+//
+// 与 dnspod 包（dnsapi.cn 国内旧版）不同。
+//
+// 构造：NewClient(loginToken, opts…)。
 package dpi
 
 import (

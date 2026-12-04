@@ -1,8 +1,8 @@
-// Package baiducloud 实现百度云 DNS（BCD）API 服务。
+// Package baiducloud 实现百度智能云 DNS（BCD）的 ddns.DNSProvider。
 //
-// 认证方式：Access Key + Secret Key，使用 BCE（Baidu Cloud Engine）HMAC-SHA256 签名。
-// 必填参数：--access-key、--secret-key。
-// 删除备用路径对 zone/record ID 使用 url.PathEscape。
+// 使用 BCE HMAC-SHA256 签名调用 DNS API。
+//
+// 构造：NewClient(accessKey, secretKey, opts…)。
 package baiducloud
 
 import (

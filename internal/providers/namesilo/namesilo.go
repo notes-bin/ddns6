@@ -1,14 +1,8 @@
-// Package namesilo 实现 NameSilo DNS API 服务。
+// Package namesilo 实现 NameSilo DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Key（查询参数 key）。
-// 必填参数：--api-key
+// API Key 走查询参数；zone 可缓存，未命中时 listDomains 后按 ZoneCandidates 匹配。
 //
-// GetRecords / findZone：有 zoneHint 或缓存命中时跳过 listDomains；
-// 否则 listDomains 填充缓存后按 ZoneCandidates 后缀匹配。
-// 写操作直接用 record.Zone / SplitDomain，不经 PathEscape（动作名与参数走查询串）。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
-//
-// API 文档：https://www.namesilo.com/api-reference
+// 构造：NewClient(apiKey, opts…)。
 package namesilo
 
 import (

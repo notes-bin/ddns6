@@ -1,5 +1,6 @@
-// 本文件实现华为云 SDK-HMAC-SHA256 签名算法。
-// 参考：https://support.huaweicloud.com/api-dns/dns_api_64001.html
+// 本文件实现华为云 DNS API 使用的 SDK-HMAC-SHA256 请求签名。
+//
+// 算法为 AWS SigV4 变体；供同包 Client 在发请求前对 Header/Query 签名。
 package huaweicloud
 
 import (

@@ -1,13 +1,10 @@
-// Package dnsexit 实现 DNSExit 公共 DNS 更新 API。
+// Package dnsexit 实现 DNSExit 公共更新 API 的 ddns.DNSProvider。
 //
-// 认证方式：API Key（请求体 apikey 与 Header apikey）。
-// 必填参数：--api-key。
+// API 无完整列表能力：GetRecords 恒为空，并实现 ListsRemoteRecords()=false。
 //
-// 公共 API 无 list records：GetRecords 恒返回空；
-// AddRecord/ModifyRecord 均走 update；DeleteRecord 走 delete。
-// 无 GetRecords，CLI 应 noListClean。
+// Add/Modify 走 update，Delete 走 delete。
 //
-// API 文档：https://dnsexit.com/dns/dns-api/
+// 构造：NewClient(apiKey, opts…)。
 package dnsexit
 
 import (

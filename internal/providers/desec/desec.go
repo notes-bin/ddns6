@@ -1,11 +1,8 @@
-// Package desec 实现 deSEC.io DNS API 服务。
+// Package desec 实现 deSEC.io DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Token（从 deSEC 控制台创建）。
-// 必填参数：--token。
-// RRset 读改写经互斥锁串行化；zone 探测使用 domainutil.ZoneCandidates；
-// 路径段经 url.PathEscape 转义。
+// 按 RRset 读写；写路径经互斥锁串行化，避免并发覆盖。
 //
-// API 文档：https://desec.readthedocs.io/
+// 构造：NewClient(token, opts…)。Zone 按 ZoneCandidates 探测。
 package desec
 
 import (

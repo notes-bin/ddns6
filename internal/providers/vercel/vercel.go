@@ -1,10 +1,8 @@
-// Package vercel 实现 Vercel DNS API 服务。
+// Package vercel 实现 Vercel DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Token（Bearer）。
-// 必填参数：--token。
-// 使用 RESTful JSON API；域名与记录 ID 路径段经 url.PathEscape 转义。
+// 使用 Bearer API Token 调用 REST API。
 //
-// API 文档：https://vercel.com/docs/rest-api/dns
+// 构造：NewClient(token, opts…)。
 package vercel
 
 import (

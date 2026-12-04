@@ -1,13 +1,8 @@
-// Package ionos 实现 IONOS Hosting DNS API 服务。
+// Package ionos 实现 IONOS Hosting DNS 的 ddns.DNSProvider。
 //
-// 认证方式：X-API-Key（prefix.secret）。
-// 必填参数：--prefix、--secret
+// 认证头为 X-API-Key（prefix.secret）；zone 在账户列表中按 ZoneCandidates 匹配。
 //
-// Zone 解析走账户 zone 列表 + ZoneCandidates 后缀匹配；
-// URL 路径中的 zoneID / recordID 经 url.PathEscape 转义。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
-//
-// API 文档：https://developer.hosting.ionos.com/docs/dns
+// 构造：NewClient(prefix, secret, opts…)。
 package ionos
 
 import (

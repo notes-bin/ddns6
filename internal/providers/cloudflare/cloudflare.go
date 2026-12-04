@@ -1,8 +1,10 @@
-// Package cloudflare 实现 Cloudflare DNS API 服务。
+// Package cloudflare 实现 Cloudflare DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Token（需 DNS:Edit；推荐）或旧版 API Key + Email。
-// 必填参数：--api-token（或 --api-key 与 --email）。
-// 使用 RESTful JSON API；Zone ID 可自动发现；路径段经 url.PathEscape 转义。
+// 通过 REST API 管理 zone 内 DNS 记录；Zone ID 可按域名自动发现。
+//
+// 认证优先 API Token（需 DNS:Edit）；亦支持旧版 Global API Key + Email。
+//
+// 构造：NewClient(WithAPIToken(…)) 或 Key/Email 选项。
 package cloudflare
 
 import (

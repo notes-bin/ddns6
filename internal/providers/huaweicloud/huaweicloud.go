@@ -1,10 +1,8 @@
-// Package huaweicloud 实现华为云 DNS API 服务。
+// Package huaweicloud 实现华为云 DNS 的 ddns.DNSProvider。
 //
-// 认证方式：Access Key + Secret Key（IAM 用户）。
-// 必填参数：--access-key、--secret-key。
-// 使用 SDK-HMAC-SHA256 签名（AWS SigV4 变体）；路径段经 url.PathEscape 转义。
+// 使用 IAM Access Key/Secret 与 SDK-HMAC-SHA256（SigV4 变体）签名。
 //
-// API 文档：https://support.huaweicloud.com/api-dns/dns_api_64001.html
+// 构造：NewClient(accessKey, secretKey, opts…)。GetRecords 回填无尾点 Name 与 Zone。
 package huaweicloud
 
 import (

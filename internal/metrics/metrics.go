@@ -1,8 +1,10 @@
-// Package metrics 提供可选的 Prometheus 文本格式指标导出。
+// Package metrics 导出进程级 Prometheus 文本指标（同步结果、取址、跳过次数、上次成功时间）。
 //
-// 默认不监听端口；仅当配置了非空 listen address 时由 Serve 启动 HTTP 服务。
-// Serve 仅允许绑定 loopback / localhost，拒绝 0.0.0.0 等非环回地址。
-// 指标基数刻意保持极低，禁止按 domain/IP 打点。
+// 默认不监听；配置非空地址时由 Serve 在独立 HTTP 服务上提供 GET /metrics。
+//
+// 安全：ValidateListenAddr / Serve 仅允许 loopback（含解析后的 localhost），拒绝 0.0.0.0/::。
+//
+// 刻意保持低基数：不按 domain、IP 等标签打点。
 package metrics
 
 import (

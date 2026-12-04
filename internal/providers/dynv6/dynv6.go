@@ -1,8 +1,8 @@
-// Package dynv6 实现 Dynv6 免费 DDNS 服务。
+// Package dynv6 实现 Dynv6 的 ddns.DNSProvider。
 //
-// 认证方式：API Token（Bearer Token）。
-// 必填参数：--token。
-// 使用 RESTful JSON API；支持 zone 自动发现与 CRUD；路径段经 url.PathEscape 转义。
+// 使用 Bearer Token 调用 REST API，支持 zone 发现与记录 CRUD（含 apex IPv6）。
+//
+// 构造：NewClient(token, opts…)。
 package dynv6
 
 import (

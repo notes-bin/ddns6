@@ -1,14 +1,8 @@
-// Package namecheap 实现 Namecheap DNS API 服务。
+// Package namecheap 实现 Namecheap DNS 的 ddns.DNSProvider。
 //
-// 对应 acme.sh dns_namecheap。
-// 认证：API Key + Username + Client IP（Namecheap 白名单要求）。
-// 必填参数：--api-key、--username、--client-ip
+// 认证需 API Key、Username 与白名单 Client IP；主机变更通过 getHosts/setHosts 全量重写并串行化。
 //
-// 主机变更通过 getHosts + setHosts 全量重写；mu 串行化读写改写。
-// 域名拆为 SLD/TLD（无 PathEscape，参数走查询串）。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
-//
-// API 文档：https://www.namecheap.com/support/api/intro.aspx
+// 构造：NewClient(apiKey, username, clientIP, opts…)。域名拆为 SLD/TLD。
 package namecheap
 
 import (

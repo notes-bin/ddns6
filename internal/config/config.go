@@ -1,21 +1,22 @@
-// Package config 管理 DDNS6 配置文件（~/.ddns6/config.yaml）。
+// Package config 负责 ~/.ddns6/config.yaml 的路径、加载、校验与模板生成。
 //
-// 配置由 ddns6 init 生成模板，或手动创建；ddns6 run/check/records/list/clean 等命令通过 Load 读取。
+// Load 供 run/check/records/clean 等命令在「配置文件模式」读取；Generate 供 ddns6 init 原子创建（已存在则拒绝覆盖）。
 //
-// 配置文件格式（YAML）：
+// 必填字段：provider、auth、domain、subdomains。
 //
-//	provider: tencent          # 必须：DNS 运营商名称
-//	auth:                      # 必须：运营商认证凭据
+// 可选字段：interval（核对/轮询间隔，默认 5m）、interface（Linux Netlink 网卡）、ttl。
+//
+// metrics_addr 可选，且仅允许 loopback。
+//
+// 示例：
+//
+//	provider: tencent
+//	auth:
 //	  secret_id: "xxx"
 //	  secret_key: "xxx"
-//	domain: example.com        # 必须：根域名
-//	subdomains:                # 必须：子域名列表
-//	  - www
-//	  - @
-//	interval: 10m              # 可选：非 Linux 轮询间隔（默认 5m）
-//	interface: ppp0            # 可选：监听的网络接口（仅 Linux Netlink）
-//	ttl: 600                   # 可选：DNS 记录 TTL（默认 600）
-//	metrics_addr: 127.0.0.1:9090  # 可选：Prometheus /metrics（仅 loopback）
+//	domain: example.com
+//	subdomains: [www, "@"]
+//	interval: 10m
 package config
 
 import (

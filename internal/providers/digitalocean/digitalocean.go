@@ -1,8 +1,8 @@
-// Package digitalocean 实现 DigitalOcean DNS API 服务。
+// Package digitalocean 实现 DigitalOcean DNS 的 ddns.DNSProvider。
 //
-// 认证方式：Personal Access Token（需 write 权限）。
-// 必填参数：--token。
-// 使用 RESTful JSON API；域名与记录 ID 路径段经 url.PathEscape 转义。
+// 使用 Personal Access Token（Bearer）调用 Domains API。
+//
+// 构造：NewClient(token, opts…)。
 package digitalocean
 
 import (

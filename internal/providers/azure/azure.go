@@ -1,8 +1,10 @@
-// Package azure 实现 Azure DNS API 服务。
+// Package azure 实现 Azure DNS 的 ddns.DNSProvider。
 //
-// 对应 acme.sh dns_azure，使用 Service Principal（客户端凭据）认证。
-// 必填参数：--subscription-id、--tenant-id、--client-id、--client-secret。
-// 路径段经 url.PathEscape 转义；zone 探测使用 domainutil.ZoneCandidates。
+// 使用 Service Principal（客户端凭据）调用 Azure Resource Manager DNS API。
+//
+// 构造：NewClient(subscriptionID, tenantID, clientID, clientSecret, opts…)。
+//
+// Zone 按 ZoneCandidates 探测；记录路径段经 PathEscape。
 package azure
 
 import (

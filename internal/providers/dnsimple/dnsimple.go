@@ -1,9 +1,8 @@
-// Package dnsimple 实现 DNSimple DNS API v2 服务。
+// Package dnsimple 实现 DNSimple DNS API v2 的 ddns.DNSProvider。
 //
-// 认证方式：OAuth Token（Authorization: Bearer）。
-// 必填参数：--oauth-token；可选：--account-id（未提供时通过 GET /whoami 解析）。
+// 使用 OAuth Bearer Token；未指定 account 时可通过 /whoami 解析。
 //
-// API 文档：https://developer.dnsimple.com/v2/
+// 构造：NewClient(oauthToken, opts…)，可选 account id。
 package dnsimple
 
 import (

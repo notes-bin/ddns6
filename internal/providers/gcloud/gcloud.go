@@ -1,10 +1,8 @@
-// Package gcloud 实现 Google Cloud DNS API 服务。
+// Package gcloud 实现 Google Cloud DNS 的 ddns.DNSProvider。
 //
-// 对应 acme.sh dns_gcloud（REST API，不依赖 gcloud CLI）。
-// 必填参数：--project、--access-token。
-// zone 探测使用 domainutil.ZoneCandidates；路径段经 url.PathEscape 转义。
+// 直接调用 REST API（不依赖 gcloud CLI）；需 GCP project 与 OAuth access token。
 //
-// API 文档：https://cloud.google.com/dns/docs/reference/v1
+// 构造：NewClient(project, accessToken, opts…)。Zone 按 ZoneCandidates 探测。
 package gcloud
 
 import (

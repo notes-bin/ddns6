@@ -1,9 +1,10 @@
-// Package duckdns 实现 DuckDNS 免费 DDNS 服务。
+// Package duckdns 实现 DuckDNS 的 ddns.DNSProvider（update-only）。
 //
-// 认证方式：API Token（从 DuckDNS 控制台获取）。
-// 必填参数：--token。
-// 仅支持 *.duckdns.org；经 HTTP GET 更新 IPv6；无记录列表 API（GetRecords 恒为空）。
-// 查询参数经 url.Values 编码，避免手工拼接注入。
+// 仅支持 *.duckdns.org；经 HTTP GET 更新 IPv6。
+//
+// GetRecords 恒为空，并实现 ListsRemoteRecords()=false。
+//
+// 构造：NewClient(token, opts…)。
 package duckdns
 
 import (

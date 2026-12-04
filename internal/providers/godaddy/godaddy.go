@@ -1,8 +1,8 @@
-// Package godaddy 实现 GoDaddy DNS API 服务。
+// Package godaddy 实现 GoDaddy DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Key + API Secret（Developer Portal）。
-// 必填参数：--api-key、--api-secret。
-// 生产环境有调用频率限制；写操作经互斥锁串行化；路径段经 url.PathEscape 转义。
+// 使用 API Key/Secret；生产环境有频率限制，写操作经互斥锁串行化。
+//
+// 构造：NewClient(apiKey, apiSecret, opts…)。
 package godaddy
 
 import (

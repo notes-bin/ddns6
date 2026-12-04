@@ -1,7 +1,10 @@
-// Package domainutil 提供域名拆分与 zone 候选生成工具。
+// Package domainutil 提供与公共后缀无关的域名拆分与 zone 候选工具。
 //
-// SplitDomain 将完整 FQDN 拆为根域名与子域名，供 DDNS 同步与各 DNS 运营商 API 使用；
-// ZoneCandidates 生成从长到短的 zone 查找候选列表。
+// SplitDomain：在已知根域（如配置 --domain）下拆出子域；apex 返回 "@"。
+//
+// 入参会规范化为小写、无尾点，可正确处理 example.co.uk 等多段 TLD。
+//
+// ZoneCandidates：生成从长到短的后缀候选（含完整名，不含单段纯 TLD），供运营商探测真实 zone。
 package domainutil
 
 import "strings"

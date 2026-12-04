@@ -1,13 +1,8 @@
-// Package linode 实现 Linode（Akamai）DNS Manager API v4。
+// Package linode 实现 Linode（Akamai）DNS Manager API v4 的 ddns.DNSProvider。
 //
-// 认证方式：Personal Access Token（Bearer）。
-// 必填参数：--api-key
+// 使用 Personal Access Token（Bearer）；Domain 按 ZoneCandidates + X-Filter 解析。
 //
-// Domain 解析按 ZoneCandidates 逐级探测，经 X-Filter 精确匹配；
-// 写操作中的 recordID 路径段经 url.PathEscape 转义。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
-//
-// API 文档：https://www.linode.com/docs/api/domains/
+// 构造：NewClient(apiKey, opts…)。
 package linode
 
 import (

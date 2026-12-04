@@ -1,11 +1,8 @@
-// Package alicloud 实现阿里云 DNS API 服务。
+// Package alicloud 实现阿里云 DNS（Alibaba Cloud DNS）的 ddns.DNSProvider。
 //
-// 认证方式：AccessKey ID + AccessKey Secret（从 RAM 用户获取）。
-// 必填参数：--access-key-id、--access-key-secret。
-// 可选参数：--sign-version（默认 v3；可设为 v1）。
+// 通过 OpenAPI 对域名记录做查询与增删改；支持签名 V3（默认，ACS3-HMAC-SHA256）与 V1（HMAC-SHA1）。
 //
-// 支持 V1（HMAC-SHA1）与 V3（ACS3-HMAC-SHA256）两种签名，默认 V3。
-// 默认 HTTP 客户端为 httputil.NewHTTPClient（超时 + 同主机重定向限制）。
+// 构造：NewClient(accessKeyID, accessKeySecret, opts…)。可选 WithSignVersion。
 package alicloud
 
 import (

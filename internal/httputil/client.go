@@ -1,7 +1,10 @@
-// Package httputil 提供 DNS API 调用共用的 HTTP 工具。
+// Package httputil 为各 DNS 运营商客户端提供共用的 HTTP 与日志辅助能力。
 //
-// 包含：带超时的客户端、同主机重定向限制（SameHostRedirect）、
-// 响应体长度上限，以及日志/错误中的密钥脱敏（RedactSecrets）。
+// NewHTTPClient：带超时，并用 SameHostRedirect 限制跨主机重定向。
+//
+// ReadBody / LimitBody：限制响应体大小，降低异常大响应的内存风险。
+//
+// RedactSecrets / TruncateForLog / ErrForLog：在日志与错误串中脱敏凭据并截断过长内容。
 package httputil
 
 import (

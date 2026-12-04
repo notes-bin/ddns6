@@ -1,8 +1,8 @@
-// Package vultr 实现 Vultr DNS API 服务。
+// Package vultr 实现 Vultr DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Key（Bearer Token）。
-// 必填参数：--api-key。
-// 使用 RESTful JSON API；域名与记录 ID 路径段经 url.PathEscape 转义。
+// 使用 Bearer API Key 调用 REST API。
+//
+// 构造：NewClient(apiKey, opts…)。
 package vultr
 
 import (

@@ -1,12 +1,10 @@
-// Package tencent 实现腾讯云 DNSPod API v3 服务。
+// Package tencent 实现腾讯云 DNSPod API v3 的 ddns.DNSProvider。
 //
-// 认证方式：SecretID + SecretKey（TC3-HMAC-SHA256 签名）。
-// 必填参数：--secret-id、--secret-key
+// 使用 SecretID/SecretKey 与 TC3-HMAC-SHA256；与 dnspod 包（dnsapi.cn 旧版 Token）不同。
 //
-// 与 internal/providers/dnspod（DNSPod 旧版 Token API）不同。
-// 根域解析：有 zoneHint 直接拆分；否则优先 DescribeDomainList，失败再逐级探测。
-// GetRecords：sub 为 "@" 时返回整区列表，否则按子域过滤；无 URL PathEscape（JSON POST）。
-// 默认基于 httputil.NewHTTPClient，并自定义 Transport（保留 SameHostRedirect）。
+// 根域可经 DescribeDomainList 或逐级探测；GetRecords 在 apex 时返回整区。
+//
+// 构造：NewClient(secretID, secretKey, opts…)。
 package tencent
 
 import (

@@ -1,25 +1,20 @@
-// Package ddns 提供动态 DNS（DDNS）服务编排：IPv6 获取、地址变化触发与 DNS 记录同步。
+// Package ddns 编排 IPv6 DDNS：触发取址、核对远端 AAAA，并调用 DNSProvider 增删改。
 //
-// 核心类型：RecordInfo（统一记录载体）、DNSProvider（运营商接口）、Domain（待同步域名）；
-// 服务入口为 RunService。运营商实现位于 internal/providers，本包不依赖具体厂商。
+// 本包定义 Domain、RecordInfo、DNSProvider 与可选 RemoteRecordsLister；服务入口为 RunService。
+// 不依赖具体厂商——实现位于 internal/providers，由调用方注入。
 //
-// 工作流程：
+// 触发：
 //
-//	Linux: Netlink（IP 变化及时同步）+ interval 轮询（防远端漂移）-> 获取 IPv6 -> 同步 DNS
-//	其他:  定时轮询 -> 获取 IPv6 -> 同步 DNS 记录
+//	Linux: Netlink（地址变化）与 interval 轮询并行（防远端漂移；Netlink 失败则仅轮询）
+//	其他: 仅 interval 轮询
 //
-// 同步策略：按根域名分组，同 zone 只调用一次 GetRecords；再按子域名匹配。
-// 远端一致则跳过写；不一致则修改；无记录则新增。运行中同步单飞，避免触发堆积。
+// 同步：同根域合并一次 GetRecords；匹配则跳过写，缺失则 Add，不一致则 Modify；单飞 + dirty 合并触发。
+// 无权威列表的运营商（ListsRemoteRecords=false）在本地 IP 未变时不会因空列表反复 Add。
 //
-// 使用示例（作为库调用）：
+// 库调用示例：
 //
-//	domains := []*ddns.Domain{
-//	    {Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600},
-//	}
-//	p := tencent.NewClient("your-secret-id", "your-secret-key")
+//	domains := []*ddns.Domain{{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}}
 //	err := ddns.RunService(domains, p, 5*time.Minute, ddns.DefaultIPv6Fetchers(), "", "")
-//
-// 新增运营商需实现 DNSProvider（4 个方法），并在 internal/cli/providers.go 注册。
 package ddns
 
 import (

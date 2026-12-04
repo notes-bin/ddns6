@@ -1,10 +1,8 @@
-// Package exoscale 实现 Exoscale DNS API v2 服务。
+// Package exoscale 实现 Exoscale DNS API v2 的 ddns.DNSProvider。
 //
-// 认证方式：API Key + Secret Key，EXO2-HMAC-SHA256 签名（自实现，不依赖 egoscale）。
-// 必填参数：--api-key，--secret-key。
-// domain-id 为 UUID；先通过 GET /dns-domain 将 zone 名解析为 id 并缓存。
+// 自实现 EXO2-HMAC-SHA256 签名（不依赖 egoscale）；先将 zone 名解析为 domain UUID 并缓存。
 //
-// API 文档：https://community.exoscale.com/reference/api/dns/
+// 构造：NewClient(apiKey, secretKey, opts…)。
 package exoscale
 
 import (

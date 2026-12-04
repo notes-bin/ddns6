@@ -1,10 +1,8 @@
-// Package aws 实现 Amazon Route 53 DNS API 服务。
+// Package aws 实现 Amazon Route 53 的 ddns.DNSProvider。
 //
-// 对应 acme.sh dns_aws；使用 AWS SigV4 签名。
-// 必填参数：--access-key-id、--secret-access-key。
-// 可选参数：--session-token（STS/IAM Role 临时凭证）。
+// 使用 AWS SigV4 签名调用 Route 53 API；zone 按 Hosted Zone 解析。
 //
-// API 文档：https://docs.aws.amazon.com/Route53/latest/APIReference/
+// 构造：NewClient(accessKeyID, secretAccessKey, opts…)。可选 session token（STS）。
 package aws
 
 import (

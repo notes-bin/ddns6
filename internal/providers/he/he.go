@@ -1,9 +1,10 @@
-// Package he 实现 Hurricane Electric（HE）DNS DDNS 服务。
+// Package he 实现 Hurricane Electric（dns.he.net）DDNS 的 ddns.DNSProvider。
 //
-// 认证方式：DDNS Key（固定用户名 hosted_dns_editapi + DDNS 密钥）。
-// 必填参数：--password（dns.he.net 的 DDNS Key）。
-// HE DDNS 仅支持更新；GetRecords 恒为空，DeleteRecord 为有意空操作。
-// 查询参数经 url.Values 编码。
+// HTTP Basic：固定用户名 hosted_dns_editapi，密码为 DDNS Key；仅支持 update。
+//
+// GetRecords 恒为空；DeleteRecord 为有意 no-op；ListsRemoteRecords()=false。
+//
+// 构造：NewClient(ddnsKey, opts…)。
 package he
 
 import (

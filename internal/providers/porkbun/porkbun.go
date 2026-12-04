@@ -1,13 +1,8 @@
-// Package porkbun 实现 Porkbun DNS API v3 服务。
+// Package porkbun 实现 Porkbun DNS API v3 的 ddns.DNSProvider。
 //
-// 认证方式：API Key + Secret API Key（写入 JSON 请求体）。
-// 必填参数：--api-key、--secret-api-key
+// API Key/Secret 写入 JSON 请求体；GetRecords 对配置根域按类型整区 retrieveByType。
 //
-// 域名/类型/主机名路径段均经 url.PathEscape 转义。
-// GetRecords：入参已是配置根域，用 retrieveByType 按类型整区列出。
-// HTTP 客户端默认 httputil.NewHTTPClient（含 SameHostRedirect）。
-//
-// API 文档：https://porkbun.com/api/json/v3/documentation
+// 构造：NewClient(apiKey, secretAPIKey, opts…)。
 package porkbun
 
 import (

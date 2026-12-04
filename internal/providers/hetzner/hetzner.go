@@ -1,10 +1,8 @@
-// Package hetzner 实现 Hetzner Cloud DNS API 服务。
+// Package hetzner 实现 Hetzner DNS 的 ddns.DNSProvider。
 //
-// 认证方式：API Token（需 DNS 权限）。
-// 必填参数：--token。
-// zone 探测使用 domainutil.ZoneCandidates；路径段经 url.PathEscape 转义。
+// 使用带 DNS 权限的 API Token；zone 按 ZoneCandidates 探测。
 //
-// API 文档：https://dns.hetzner.com/api-docs
+// 构造：NewClient(token, opts…)。
 package hetzner
 
 import (
