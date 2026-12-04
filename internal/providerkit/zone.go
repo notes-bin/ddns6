@@ -39,7 +39,7 @@ func ResolveZone(ctx context.Context, cache *sync.Map, name string, lookup ZoneL
 	for _, c := range candidates {
 		found, err := lookup(ctx, c)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("zone lookup %q: %w", c, err)
 		}
 		if found {
 			if cache != nil {

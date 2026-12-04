@@ -2,6 +2,8 @@ package providerkit
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -52,5 +54,25 @@ func TestResolveZone_NotFound(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("期望 not found")
+	}
+}
+
+// TestResolveZone_LookupErrorWrapsCandidate 验证探测失败时错误带候选 zone 上下文。
+func TestResolveZone_LookupErrorWrapsCandidate(t *testing.T) {
+	base := errors.New("api down")
+	_, err := ResolveZone(t.Context(), nil, "www.example.com", func(ctx context.Context, candidate string) (bool, error) {
+		if candidate == "www.example.com" {
+			return false, base
+		}
+		return false, nil
+	})
+	if err == nil {
+		t.Fatal("期望错误")
+	}
+	if !strings.Contains(err.Error(), "www.example.com") {
+		t.Fatalf("错误应包含候选 zone, got %v", err)
+	}
+	if !errors.Is(err, base) {
+		t.Fatalf("应能 unwrap 到 base, got %v", err)
 	}
 }

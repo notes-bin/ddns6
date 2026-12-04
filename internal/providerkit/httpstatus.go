@@ -12,8 +12,10 @@ import "net/http"
 type ZoneProbeAction int
 
 const (
+	// ZoneUnknown 为零值哨兵，表示未分类的探测结果。
+	ZoneUnknown ZoneProbeAction = iota
 	// ZoneFound 当前候选即命中 zone。
-	ZoneFound ZoneProbeAction = iota
+	ZoneFound
 	// ZoneTryNext 仅当「未找到」时可安全尝试更短后缀。
 	ZoneTryNext
 	// ZoneAbort 认证失败或服务端错误等，不得伪装成 not found。
