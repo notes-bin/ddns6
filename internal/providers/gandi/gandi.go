@@ -1,7 +1,14 @@
 // Package gandi 实现 Gandi LiveDNS 的 ddns.DNSProvider。
 //
-// 使用 Personal Access Token（Bearer）调用 LiveDNS v5 REST API。
-// Zone 按 ZoneCandidates 探测；记录名相对 zone，apex 为 "@"。
+// 使用 Personal Access Token，请求头 Authorization: Bearer；API 为 LiveDNS v5。
+//
+// Zone 优先校验 zoneHint，再按 ZoneCandidates 从长到短探测 GET /domains/{candidate}。
+//
+// 仅 HTTP 404 继续下一候选；401/403/5xx 立即返回，避免鉴权失败被报成 domain not found。
+//
+// 记录以 rrset 管理：相对名 apex 为 "@"。
+//
+// Add/Modify 使用 PUT 覆盖单值；Delete 删除整个 name/type rrset。
 //
 // 构造：NewClient(token, opts…)。
 package gandi
@@ -239,7 +246,8 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zon
 	return "", "", fmt.Errorf("gandi domain not found for %s", fulldomain)
 }
 
-// lookupDomain 探测候选域名是否存在于 Gandi LiveDNS。
+// lookupDomain 探测候选域名是否存在于 Gandi LiveDNS（GET /domains/{domain}）。
+// 返回底层 HTTP 错误，由 findZone 区分 404 与鉴权失败。
 func (c *Client) lookupDomain(ctx context.Context, domain string) error {
 	_, err := c.doRequest(ctx, http.MethodGet, "/domains/"+url.PathEscape(domain), nil)
 	return err
