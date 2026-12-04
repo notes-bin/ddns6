@@ -17,7 +17,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 39 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 40 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -34,6 +34,7 @@
 | `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | DNSimple - 需 --oauth-token |
 | `dnspod` | `--login-token` | `login_token` | 支持 | DNSPod (legacy API) - 需 --login-token |
 | `dpi` | `--login-token` | `login_token` | 支持 | DNSPod.com 国际版 - 需 --login-token (ID,Key) |
+| `dreamhost` | `--api-key` | `api_key` | 支持 | DreamHost - 需 --api-key |
 | `duckdns` | `--token` | `token` | 受限 | DuckDNS (free DDNS) - 需 --token |
 | `dynv6` | `--token` | `token` | 支持 | Dynv6 (free IPv6 DDNS) - 需 --token |
 | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | Exoscale - 需 --api-key 和 --secret-key |
