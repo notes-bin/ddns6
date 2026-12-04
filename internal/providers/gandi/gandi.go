@@ -29,6 +29,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/internal/providerkit"
 	"github.com/notes-bin/ddns6/pkg/domainutil"
 )
 
@@ -218,10 +219,12 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zon
 			return z, sub, true, nil
 		}
 		if err := c.lookupDomain(ctx, z); err != nil {
-			if isNotFound(err) {
+			switch classifyZoneErr(err) {
+			case providerkit.ZoneTryNext:
 				return "", "", false, nil
+			default:
+				return "", "", false, err
 			}
-			return "", "", false, err
 		}
 		c.zoneCache.Store(z, struct{}{})
 		_, sub := domainutil.SplitDomain(fulldomain, z)
@@ -266,8 +269,16 @@ func (e *httpStatusError) Error() string {
 
 // isNotFound 判断错误是否为 HTTP 404。
 func isNotFound(err error) bool {
+	return classifyZoneErr(err) == providerkit.ZoneTryNext
+}
+
+// classifyZoneErr 将 API 错误映射为 zone 探测动作（仅 404 可试下一候选）。
+func classifyZoneErr(err error) providerkit.ZoneProbeAction {
 	he, ok := errors.AsType[*httpStatusError](err)
-	return ok && he.status == http.StatusNotFound
+	if !ok {
+		return providerkit.ZoneAbort
+	}
+	return providerkit.ClassifyZoneHTTP(he.status)
 }
 
 // doRequest 执行 Gandi LiveDNS HTTP 请求（Bearer Token）。
