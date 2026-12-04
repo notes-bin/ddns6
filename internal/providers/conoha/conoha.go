@@ -1,18 +1,11 @@
-// Package conoha 实现 ConoHa（conoha.jp）DNS 的 ddns.DNSProvider。
+// Package conoha 实现 ConoHa DNS 的 ddns.DNSProvider。
 //
-// 认证：先向 Identity API（v2.0）POST {identityAPI}/tokens，以用户名 / 密码 / 租户 ID 换取 X-Auth-Token，
-// 并从响应的 serviceCatalog 中取 DNS 服务（type=dns，或 publicURL 以 https://dns-service. 开头）端点。
-// 令牌按到期时间缓存复用，DNS 请求返回 401 时会作废令牌并重新获取一次。
+// 先向 Identity API v2.0 POST {identityAPI}/tokens，
+// 以用户名 / 密码 / 租户 ID 换取 X-Auth-Token，并从 serviceCatalog 解析 DNS 端点。
+// 令牌按到期缓存；DNS 返回 401 时作废并重试一次。
 //
-// DNS（Designate 风格 v1）：
-//
-//	GET    {dns}/v1/domains?name=example.com.            按名称查询域名 ID
-//	GET    {dns}/v1/domains/{id}/records                 列出记录
-//	POST   {dns}/v1/domains/{id}/records                 创建记录
-//	PUT    {dns}/v1/domains/{id}/records/{recordID}      修改记录
-//	DELETE {dns}/v1/domains/{id}/records/{recordID}      删除记录
-//
-// ConoHa 域名与记录名均以 "." 结尾；本包对外统一去掉尾点。
+// DNS 为 Designate 风格 v1（domains / records）；
+// 域名与记录名带尾点，本包对外统一去掉尾点。
 //
 // 构造：NewClient(username, password, tenantID, identityAPI, opts…)。
 package conoha
