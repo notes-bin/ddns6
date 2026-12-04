@@ -434,3 +434,16 @@ services:
   #     - --interface=${INTERFACE:-}
   #     - --ttl=${TTL:-600}
   #     - --interval=${INTERVAL:-5m}
+
+  # Gandi LiveDNS
+  # ddns6-gandi:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - gandi
+  #     - --token=${GANDI_TOKEN}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}

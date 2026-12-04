@@ -32,6 +32,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/duckdns"
 	"github.com/notes-bin/ddns6/internal/providers/dynv6"
 	"github.com/notes-bin/ddns6/internal/providers/exoscale"
+	"github.com/notes-bin/ddns6/internal/providers/gandi"
 	"github.com/notes-bin/ddns6/internal/providers/gcloud"
 	"github.com/notes-bin/ddns6/internal/providers/godaddy"
 	"github.com/notes-bin/ddns6/internal/providers/he"
@@ -544,6 +545,20 @@ var providerFactories = []providerFactory{
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return vultr.NewClient(cfg.Auth["api_key"]), nil
+		},
+	},
+	{
+		name: "gandi", short: "Gandi LiveDNS - 需 --token",
+		flags: []providerFlag{
+			{name: "token", usage: "Gandi Personal Access Token (必填，Bearer)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return gandi.NewClient(getString(cmd, "token"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return gandi.NewClient(cfg.Auth["token"]), nil
 		},
 	},
 }
