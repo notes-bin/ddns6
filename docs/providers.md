@@ -14,7 +14,7 @@
 
 ## 对照表
 
-共 28 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
+共 29 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
 
 | 运营商 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |--------|---------|---------|----------------------|---------------|------|
@@ -46,6 +46,7 @@
 | Exoscale | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | EXO2-HMAC-SHA256 |
 | Vercel | `vercel` | `--token` | `token` | 支持 | Vercel DNS REST API |
 | Vultr | `vultr` | `--api-key` | `api_key` | 支持 | Vultr DNS API v2 |
+| Gandi LiveDNS | `gandi` | `--token` | `token` | 支持 | LiveDNS v5，Personal Access Token（Bearer） |
 
 ## 受限运营商
 
