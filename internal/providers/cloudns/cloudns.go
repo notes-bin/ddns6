@@ -40,7 +40,7 @@ const defaultBaseURL = "https://api.cloudns.net"
 var allowedTTLs = []int{60, 300, 900, 1800, 3600, 21600, 43200, 86400, 172800, 259200, 604800, 1209600, 2592000}
 
 // errZoneNotFound 表示探测的候选 zone 在账号下不存在。
-var errZoneNotFound = errors.New("zone not found")
+var errZoneNotFound = errors.New("cloudns: zone not found")
 
 // Client ClouDNS API 客户端。
 type Client struct {
@@ -271,10 +271,12 @@ func (c *Client) findZone(ctx context.Context, fulldomain string) (string, error
 		}
 		lastErr = err
 	}
-	return "", fmt.Errorf("cloudns zone not found for %s: %w", fulldomain, cmp.Or(lastErr, errZoneNotFound))
+	return "", fmt.Errorf("cloudns: zone not found for %s: %w", fulldomain, cmp.Or(lastErr, errZoneNotFound))
 }
 
-// lookupZone 用 get-zone-info 探测 zone 是否存在；Failed 状态视为不存在。
+// lookupZone 用 get-zone-info 探测 zone 是否存在。
+// 认证失败返回硬错误（不包装 errZoneNotFound），避免 findZone 继续尝试更短后缀；
+// 其它 Failed（如域名不存在）映射为 errZoneNotFound。
 func (c *Client) lookupZone(ctx context.Context, zone string) error {
 	body, err := c.call(ctx, "dns/get-zone-info.json", url.Values{"domain-name": {zone}})
 	if err != nil {
@@ -285,9 +287,18 @@ func (c *Client) lookupZone(ctx context.Context, zone string) error {
 		return fmt.Errorf("failed to decode cloudns zone info: %w", err)
 	}
 	if st.Status == "Failed" {
+		if isAuthFailure(st.StatusDescription) {
+			return fmt.Errorf("cloudns api error: %s", st.StatusDescription)
+		}
 		return fmt.Errorf("%w: %s", errZoneNotFound, st.StatusDescription)
 	}
 	return nil
+}
+
+// isAuthFailure 判断 statusDescription 是否表示认证失败（大小写不敏感）。
+func isAuthFailure(desc string) bool {
+	lower := strings.ToLower(desc)
+	return strings.Contains(lower, "authentication") || strings.Contains(lower, "invalid auth")
 }
 
 // callWrite 执行写操作并检查业务状态是否为 Success（失败时 HTTP 仍返回 200）。

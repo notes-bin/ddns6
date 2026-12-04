@@ -113,8 +113,8 @@ func TestClient_GetRecords_Empty(t *testing.T) {
 	}
 }
 
-// TestClient_GetRecords_ZoneNotFound 验证所有候选 zone 都失败时返回含原因的错误。
-func TestClient_GetRecords_ZoneNotFound(t *testing.T) {
+// TestClient_GetRecords_AuthFailure 验证认证失败立即返回硬错误，不含 zone not found。
+func TestClient_GetRecords_AuthFailure(t *testing.T) {
 	server := newTestServer(t, "auth-id", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"Failed","statusDescription":"Invalid authentication."}`))
 	})
@@ -122,7 +122,24 @@ func TestClient_GetRecords_ZoneNotFound(t *testing.T) {
 
 	client := NewClient("test-id", "", "p@ss word", WithBaseURL(server.URL))
 	_, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
-	if err == nil || !strings.Contains(err.Error(), "zone not found") || !strings.Contains(err.Error(), "Invalid authentication") {
+	if err == nil || !strings.Contains(err.Error(), "Invalid authentication") {
+		t.Fatalf("expected auth error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "zone not found") {
+		t.Fatalf("auth failure must not be reported as zone not found, got %v", err)
+	}
+}
+
+// TestClient_GetRecords_ZoneNotFound 验证所有候选 zone 均不存在时返回 zone not found。
+func TestClient_GetRecords_ZoneNotFound(t *testing.T) {
+	server := newTestServer(t, "auth-id", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"Failed","statusDescription":"Missing domain-name."}`))
+	})
+	defer server.Close()
+
+	client := NewClient("test-id", "", "p@ss word", WithBaseURL(server.URL))
+	_, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
+	if err == nil || !strings.Contains(err.Error(), "zone not found") {
 		t.Fatalf("expected zone not found error, got %v", err)
 	}
 }
