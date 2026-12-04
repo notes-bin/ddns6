@@ -61,7 +61,8 @@ func (r RecordInfo) ValueFromID() string {
 
 // DNSProvider 定义 DNS 服务商的记录增删改查接口。
 //
-// 新增运营商需实现全部 4 个方法，并在 internal/cli/providers.go 的 providerFactories 中注册。
+// 新增运营商需实现全部 4 个方法，并在本包对应 providers/<name>/register.go 中
+// 调用 providerreg.Register，再于 providers/all 追加空白 import。
 //
 // 并发安全：同一 Client 可能被 syncAllDomains / clean 等路径并发调用，
 // 实现须对共享可变状态（缓存、RMW 写路径、token）自行同步。

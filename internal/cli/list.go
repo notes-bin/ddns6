@@ -6,6 +6,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 // listCmd 列出内置全部可用 DNS 运营商（不读配置、不访问网络）。
@@ -26,25 +28,24 @@ var listCmd = &cobra.Command{
 		if helpArgRequested(args) {
 			return cmd.Help()
 		}
-		fmt.Print(formatProviderList(providerFactories))
+		fmt.Print(formatProviderList(providerreg.All()))
 		return nil
 	},
 }
 
 // formatProviderList 按注册顺序把运营商格式化为表格文本。
-func formatProviderList(factories []providerFactory) string {
-
+func formatProviderList(providers []providerreg.Descriptor) string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tRECORDS/CLEAN\tDESCRIPTION")
-	for _, p := range factories {
+	for _, p := range providers {
 		rc := "yes"
-		if p.noListClean {
+		if p.Capability == providerreg.UpdateOnly {
 			rc = "no"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", p.name, rc, p.short)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Name, rc, p.Short)
 	}
 	_ = w.Flush()
-	fmt.Fprintf(&b, "\nTotal: %d providers\n", len(factories))
+	fmt.Fprintf(&b, "\nTotal: %d providers\n", len(providers))
 	return b.String()
 }

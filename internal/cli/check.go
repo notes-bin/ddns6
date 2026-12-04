@@ -9,6 +9,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 // checkCmd 校验配置/认证并探测 DNS API 连通性（通过查询 AAAA）。
@@ -43,26 +44,19 @@ var checkCmd = &cobra.Command{
 		}
 
 		if len(args) > 0 {
-			// CLI 模式：用命令行 provider 与 flag 做连通性探测
 			provider := args[0]
 
 			fmt.Printf("Checking provider: %s\n\n", provider)
 
-			var factory *providerFactory
-			for i, p := range providerFactories {
-				if p.name == provider {
-					factory = &providerFactories[i]
-					break
-				}
-			}
-			if factory == nil {
+			desc, ok := providerreg.Lookup(provider)
+			if !ok {
 				fmt.Printf("Unknown provider: %s\n", provider)
 				fmt.Println("Available providers: run 'ddns6 list' to see the full list")
 				return fmt.Errorf("unknown provider: %s", provider)
 			}
 			fmt.Printf("Provider '%s' is valid\n", provider)
 
-			if factory.noListClean {
+			if desc.Capability == providerreg.UpdateOnly {
 				fmt.Printf("\nProvider '%s' does not support connectivity check via GetRecords\n", provider)
 				fmt.Println("(update-only API; use 'ddns6 run' to verify updates, or the provider web panel)")
 				return fmt.Errorf("%s does not support 'check' via api - %s only provides update endpoints", provider, provider)
@@ -70,15 +64,15 @@ var checkCmd = &cobra.Command{
 
 			fmt.Println("\n--- Auth Check ---")
 			missingAuth := false
-			for _, f := range factory.flags {
-				v := getString(cmd, f.name)
+			for _, f := range desc.Flags {
+				v := getString(cmd, f.Name)
 				if v == "" {
-					fmt.Printf("--%s is missing\n", f.name)
-					if !f.optional {
+					fmt.Printf("--%s is missing\n", f.Name)
+					if !f.Optional {
 						missingAuth = true
 					}
 				} else {
-					fmt.Printf("--%s is set\n", f.name)
+					fmt.Printf("--%s is set\n", f.Name)
 				}
 			}
 
@@ -94,7 +88,7 @@ var checkCmd = &cobra.Command{
 			}
 
 			fmt.Println("\n--- API Connectivity Test ---")
-			domains, providerClient, err := factory.run(cmd)
+			domains, providerClient, err := runProviderFromCmd(cmd, desc)
 			if err != nil {
 				return fmt.Errorf("failed to create provider: %w", err)
 			}
@@ -122,8 +116,6 @@ var checkCmd = &cobra.Command{
 }
 
 // checkFromConfig 校验配置字段后创建 Provider，并以查询 AAAA 探测 API。
-//
-// ctx 为父 context（通常为 cmd.Context()），其上叠加 15s 超时用于 API 探测。
 func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 	fmt.Println("--- Config Validation ---")
 	if cfg.Provider != "" {
@@ -161,28 +153,22 @@ func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 	fmt.Printf("interface: %s\n", cfg.Interface)
 	fmt.Printf("ttl: %d\n", cfg.EffectiveTTL())
 
-	var factory *providerFactory
-	for i, p := range providerFactories {
-		if p.name == cfg.Provider {
-			factory = &providerFactories[i]
-			break
-		}
-	}
-	if factory == nil {
+	desc, ok := providerreg.Lookup(cfg.Provider)
+	if !ok {
 		fmt.Printf("Unknown provider '%s' in config\n", cfg.Provider)
 		fmt.Println("Available providers: run 'ddns6 list' to see the full list")
 		return fmt.Errorf("unknown provider: %s", cfg.Provider)
 	}
 	fmt.Printf("Provider '%s' is valid\n", cfg.Provider)
 
-	if factory.noListClean {
+	if desc.Capability == providerreg.UpdateOnly {
 		fmt.Printf("\nProvider '%s' does not support connectivity check via GetRecords\n", cfg.Provider)
 		fmt.Println("(update-only API; use 'ddns6 run' to verify updates, or the provider web panel)")
 		return fmt.Errorf("%s does not support 'check' via api - %s only provides update endpoints", cfg.Provider, cfg.Provider)
 	}
 
 	fmt.Println("\n--- API Connectivity Test ---")
-	providerClient, err := factory.fromConfig(cfg)
+	providerClient, err := createProviderFromConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}

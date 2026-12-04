@@ -1,13 +1,11 @@
-// Package cli 实现 ddns6 的命令行界面：Cobra 命令树、全局 flag、运营商工厂注册与执行入口。
+// Package cli 实现 ddns6 的命令行界面：Cobra 命令树、全局 flag 与执行入口。
 //
 // 进程入口 cmd/ddns6 仅调用 Execute。
 //
-// DNS 同步由 internal/ddns 编排；各厂商客户端在 internal/providers。
+// DNS 同步由 internal/ddns 编排；各厂商客户端在 internal/providers，
+// 经 internal/providerreg 自注册（空白导入 providers/all）。
 //
 // 顶层命令：init、check、run、list、records、clean、version、completion、help。
-//
-// run/records/clean 下按运营商挂子命令；认证 flag 与配置 Auth 的映射见 providers.go
-//（providerFactories，与 ddns6 list 一致）。
 //
 // 典型用法：
 //
@@ -35,6 +33,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/notes-bin/ddns6/internal/config"
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 // errVersion 表示已打印版本信息，Execute 应将其视为成功退出。
@@ -250,22 +249,16 @@ var initCmd = &cobra.Command{
 		// 先校验 provider，再打印 generating，避免无效名称仍输出成功语气日志
 		if len(args) > 0 {
 			provider := args[0]
-			var matched *providerFactory
-			for i := range providerFactories {
-				if providerFactories[i].name == provider {
-					matched = &providerFactories[i]
-					break
-				}
-			}
-			if matched == nil {
+			matched, ok := providerreg.Lookup(provider)
+			if !ok {
 				return fmt.Errorf("unsupported provider %q (run `ddns6 list` for supported names)", provider)
 			}
 			params.Provider = provider
 
 			auth := make(map[string]string)
-			for _, f := range matched.flags {
-				if v := getString(cmd, f.name); v != "" {
-					auth[strings.ReplaceAll(f.name, "-", "_")] = v
+			for _, f := range matched.Flags {
+				if v := getString(cmd, f.Name); v != "" {
+					auth[providerreg.AuthKey(f.Name)] = v
 				}
 			}
 			if len(auth) > 0 {
@@ -563,23 +556,22 @@ func doInitRootCmd() {
 
 	// 合并各运营商认证 flag；同名只注册一次，避免 cobra 重复定义报错
 	seenInitFlag := make(map[string]bool)
-
-	for _, p := range providerFactories {
-		for _, f := range p.flags {
-			if !seenInitFlag[f.name] {
-				seenInitFlag[f.name] = true
-				initCmd.Flags().String(f.name, "", f.usage)
+	for _, p := range providerreg.All() {
+		for _, f := range p.Flags {
+			if !seenInitFlag[f.Name] {
+				seenInitFlag[f.Name] = true
+				initCmd.Flags().String(f.Name, "", f.Usage)
 			}
 		}
 	}
 
 	// check 与 init 一样以参数指定 provider，需在 checkCmd 上挂载全部认证 flag
 	seenCheckFlag := make(map[string]bool)
-	for _, p := range providerFactories {
-		for _, f := range p.flags {
-			if !seenCheckFlag[f.name] {
-				seenCheckFlag[f.name] = true
-				checkCmd.Flags().String(f.name, "", f.usage)
+	for _, p := range providerreg.All() {
+		for _, f := range p.Flags {
+			if !seenCheckFlag[f.Name] {
+				seenCheckFlag[f.Name] = true
+				checkCmd.Flags().String(f.Name, "", f.Usage)
 			}
 		}
 	}

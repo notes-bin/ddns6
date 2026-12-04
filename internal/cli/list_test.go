@@ -4,17 +4,20 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
-// TestFormatProviderList 验证运营商表格含全部工厂名，且受限运营商标记为 no。
+// TestFormatProviderList 验证运营商表格含全部注册名，且受限运营商标记为 no。
 func TestFormatProviderList(t *testing.T) {
-	out := formatProviderList(providerFactories)
+	all := providerreg.All()
+	out := formatProviderList(all)
 	if !strings.Contains(out, "NAME") || !strings.Contains(out, "RECORDS/CLEAN") {
 		t.Fatalf("missing header: %s", out)
 	}
-	for _, p := range providerFactories {
-		if !strings.Contains(out, p.name) {
-			t.Errorf("missing provider %q", p.name)
+	for _, p := range all {
+		if !strings.Contains(out, p.Name) {
+			t.Errorf("missing provider %q", p.Name)
 		}
 	}
 	for line := range strings.SplitSeq(out, "\n") {
@@ -26,7 +29,7 @@ func TestFormatProviderList(t *testing.T) {
 			t.Errorf("tencent 应标记为 yes: %q", line)
 		}
 	}
-	if !strings.Contains(out, fmt.Sprintf("Total: %d providers", len(providerFactories))) {
+	if !strings.Contains(out, fmt.Sprintf("Total: %d providers", len(all))) {
 		t.Errorf("missing total line: %s", out)
 	}
 }

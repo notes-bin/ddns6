@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/notes-bin/ddns6/internal/config"
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 // TestBuildDomains_AllSubdomains 验证多子域名均生成正确的 Domain 字段。
@@ -96,7 +97,7 @@ func TestBuildDomains_TypeIsAlwaysAAAA(t *testing.T) {
 // TestFormatProviderFlags_Empty 验证空 flag 列表格式化为空串。
 func TestFormatProviderFlags_Empty(t *testing.T) {
 
-	result := formatProviderFlags([]providerFlag{})
+	result := formatProviderFlags([]providerreg.Flag{})
 	if result != "" {
 		t.Errorf("空 flag 列表应返回空字符串, 得到 %q", result)
 	}
@@ -105,8 +106,8 @@ func TestFormatProviderFlags_Empty(t *testing.T) {
 // TestFormatProviderFlags_Single 验证单 flag 的名称与 usage 出现在输出中。
 func TestFormatProviderFlags_Single(t *testing.T) {
 
-	flags := []providerFlag{
-		{name: "api-token", usage: "Cloudflare API Token"},
+	flags := []providerreg.Flag{
+		{Name: "api-token", Usage: "Cloudflare API Token"},
 	}
 	result := formatProviderFlags(flags)
 	if !strings.Contains(result, "api-token") {
@@ -120,9 +121,9 @@ func TestFormatProviderFlags_Single(t *testing.T) {
 // TestFormatProviderFlags_Multiple 验证多 flag 均出现在格式化文本中。
 func TestFormatProviderFlags_Multiple(t *testing.T) {
 
-	flags := []providerFlag{
-		{name: "secret-id", usage: "Secret ID"},
-		{name: "secret-key", usage: "Secret Key"},
+	flags := []providerreg.Flag{
+		{Name: "secret-id", Usage: "Secret ID"},
+		{Name: "secret-key", Usage: "Secret Key"},
 	}
 	result := formatProviderFlags(flags)
 	if !strings.Contains(result, "secret-id") {
@@ -136,7 +137,7 @@ func TestFormatProviderFlags_Multiple(t *testing.T) {
 // TestFormatSampleFlags_Empty 验证空列表的示例片段为空串。
 func TestFormatSampleFlags_Empty(t *testing.T) {
 
-	result := formatSampleFlags([]providerFlag{})
+	result := formatSampleFlags([]providerreg.Flag{})
 	if result != "" {
 		t.Errorf("空 flag 列表应返回空字符串, 得到 %q", result)
 	}
@@ -145,8 +146,8 @@ func TestFormatSampleFlags_Empty(t *testing.T) {
 // TestFormatSampleFlags_Single 验证单 flag 示例为 " --name YOUR_name" 形式。
 func TestFormatSampleFlags_Single(t *testing.T) {
 
-	flags := []providerFlag{
-		{name: "api-token"},
+	flags := []providerreg.Flag{
+		{Name: "api-token"},
 	}
 	result := formatSampleFlags(flags)
 	expected := " --api-token YOUR_api-token"
@@ -158,9 +159,9 @@ func TestFormatSampleFlags_Single(t *testing.T) {
 // TestFormatSampleFlags_Multiple 验证多 flag 示例均包含对应 --name。
 func TestFormatSampleFlags_Multiple(t *testing.T) {
 
-	flags := []providerFlag{
-		{name: "secret-id"},
-		{name: "secret-key"},
+	flags := []providerreg.Flag{
+		{Name: "secret-id"},
+		{Name: "secret-key"},
 	}
 	result := formatSampleFlags(flags)
 	if !strings.Contains(result, "--secret-id") {
@@ -183,9 +184,9 @@ func TestRequireFlags_AllPresent(t *testing.T) {
 	cmd.Flags().Lookup("api-token").Changed = true
 	cmd.Flags().Lookup("domain").Changed = true
 
-	err := requireFlags(cmd, []providerFlag{
-		{name: "api-token"},
-		{name: "domain"},
+	err := requireFlags(cmd, []providerreg.Flag{
+		{Name: "api-token"},
+		{Name: "domain"},
 	})
 	if err != nil {
 		t.Errorf("所有 flag 都存在时不应返回错误: %v", err)
@@ -198,8 +199,8 @@ func TestRequireFlags_MissingRequired(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().String("api-token", "", "")
 
-	err := requireFlags(cmd, []providerFlag{
-		{name: "api-token"},
+	err := requireFlags(cmd, []providerreg.Flag{
+		{Name: "api-token"},
 	})
 	if err == nil {
 		t.Fatal("缺少必填 flag 时应返回错误")
@@ -213,7 +214,7 @@ func TestRequireFlags_MissingRequired(t *testing.T) {
 func TestRequireFlags_EmptyFlags(t *testing.T) {
 
 	cmd := &cobra.Command{}
-	err := requireFlags(cmd, []providerFlag{})
+	err := requireFlags(cmd, []providerreg.Flag{})
 	if err != nil {
 		t.Errorf("空 flag 列表不应返回错误: %v", err)
 	}
@@ -345,21 +346,21 @@ func TestCreateDomainConfigs_Success(t *testing.T) {
 	}
 }
 
-// TestUpdateOnlyProviders 验证工厂表 noListClean 与 isUpdateOnlyProvider 一致。
+// TestUpdateOnlyProviders 验证 registry Capability 与 isUpdateOnlyProvider 一致。
 func TestUpdateOnlyProviders(t *testing.T) {
 	var marked []string
-	for _, p := range providerFactories {
-		if p.noListClean {
-			marked = append(marked, p.name)
+	for _, p := range providerreg.All() {
+		want := p.Capability == providerreg.UpdateOnly
+		if want {
+			marked = append(marked, p.Name)
 		}
-		if got := isUpdateOnlyProvider(p.name); got != p.noListClean {
-			t.Errorf("isUpdateOnlyProvider(%q)=%v, 与 noListClean=%v 不一致", p.name, got, p.noListClean)
+		if got := isUpdateOnlyProvider(p.Name); got != want {
+			t.Errorf("isUpdateOnlyProvider(%q)=%v, 与 Capability=%s 不一致", p.Name, got, p.Capability)
 		}
 	}
 	if len(marked) == 0 {
 		t.Fatal("期望至少一家 update-only 运营商")
 	}
-	// 已知集合须全部出现，防止漏标
 	for _, name := range []string{"duckdns", "he", "noip", "dnsexit"} {
 		if !isUpdateOnlyProvider(name) {
 			t.Errorf("isUpdateOnlyProvider(%q) 应为 true", name)

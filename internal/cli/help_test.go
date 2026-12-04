@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 func helpOutput(t *testing.T, args ...string) (string, error) {
@@ -71,21 +73,21 @@ func TestHelpCommand_RecordsCleanProvider(t *testing.T) {
 // TestHelpCommand_AllProvidersShortcut 全量运营商快捷 help <name> 均能解析到 run 子命令。
 func TestHelpCommand_AllProvidersShortcut(t *testing.T) {
 	initRootCmd()
-	for _, p := range providerFactories {
-		t.Run(p.name, func(t *testing.T) {
-			got, err := findHelpTarget(rootCmd, []string{p.name})
+	for _, p := range providerreg.All() {
+		t.Run(p.Name, func(t *testing.T) {
+			got, err := findHelpTarget(rootCmd, []string{p.Name})
 			if err != nil {
-				t.Fatalf("findHelpTarget(%q): %v", p.name, err)
+				t.Fatalf("findHelpTarget(%q): %v", p.Name, err)
 			}
-			if got.Name() != p.name {
-				t.Fatalf("got command %q, want %q", got.Name(), p.name)
+			if got.Name() != p.Name {
+				t.Fatalf("got command %q, want %q", got.Name(), p.Name)
 			}
 			if got.Parent() == nil || got.Parent().Name() != "run" {
 				parent := "<nil>"
 				if got.Parent() != nil {
 					parent = got.Parent().Name()
 				}
-				t.Fatalf("%s 快捷应落到 run/%s, parent=%s", p.name, p.name, parent)
+				t.Fatalf("%s 快捷应落到 run/%s, parent=%s", p.Name, p.Name, parent)
 			}
 		})
 	}
@@ -94,26 +96,26 @@ func TestHelpCommand_AllProvidersShortcut(t *testing.T) {
 // TestHelpCommand_AllProvidersUnderRunRecordsClean 验证每家运营商在 run/records/clean 下可解析。
 func TestHelpCommand_AllProvidersUnderRunRecordsClean(t *testing.T) {
 	initRootCmd()
-	for _, p := range providerFactories {
+	for _, p := range providerreg.All() {
 		for _, parent := range []string{"run", "records", "clean"} {
-			t.Run(parent+"/"+p.name, func(t *testing.T) {
-				got, err := findHelpTarget(rootCmd, []string{parent, p.name})
+			t.Run(parent+"/"+p.Name, func(t *testing.T) {
+				got, err := findHelpTarget(rootCmd, []string{parent, p.Name})
 				if err != nil {
-					t.Fatalf("findHelpTarget(%s %s): %v", parent, p.name, err)
+					t.Fatalf("findHelpTarget(%s %s): %v", parent, p.Name, err)
 				}
-				if got.Name() != p.name {
-					t.Fatalf("got %q, want %q", got.Name(), p.name)
+				if got.Name() != p.Name {
+					t.Fatalf("got %q, want %q", got.Name(), p.Name)
 				}
 			})
 		}
 		for _, parent := range []string{"check", "init"} {
-			t.Run(parent+"/"+p.name, func(t *testing.T) {
-				got, err := findHelpTarget(rootCmd, []string{parent, p.name})
+			t.Run(parent+"/"+p.Name, func(t *testing.T) {
+				got, err := findHelpTarget(rootCmd, []string{parent, p.Name})
 				if err != nil {
-					t.Fatalf("findHelpTarget(%s %s): %v", parent, p.name, err)
+					t.Fatalf("findHelpTarget(%s %s): %v", parent, p.Name, err)
 				}
-				if got.Name() != p.name || got.Parent() == nil || got.Parent().Name() != "run" {
-					t.Fatalf("%s %s 应落到 run/%s", parent, p.name, p.name)
+				if got.Name() != p.Name || got.Parent() == nil || got.Parent().Name() != "run" {
+					t.Fatalf("%s %s 应落到 run/%s", parent, p.Name, p.Name)
 				}
 			})
 		}

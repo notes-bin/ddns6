@@ -19,6 +19,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/ipaddr"
+	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
 // mockDNS 实现 ddns.DNSProvider，供 list/clean/check 单测使用。
@@ -436,7 +437,7 @@ func TestCreateDomainConfigs_DefaultSubdomain(t *testing.T) {
 // TestRequireFlags_InvalidFlag 验证未注册 flag 时返回错误。
 func TestRequireFlags_InvalidFlag(t *testing.T) {
 
-	if err := requireFlags(&cobra.Command{}, []providerFlag{{name: "missing-flag"}}); err == nil {
+	if err := requireFlags(&cobra.Command{}, []providerreg.Flag{{Name: "missing-flag"}}); err == nil {
 		t.Fatal("未注册 flag 应返回错误")
 	}
 }
