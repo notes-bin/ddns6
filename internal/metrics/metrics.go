@@ -98,6 +98,18 @@ func ValidateListenAddr(addr string) error {
 		return fmt.Errorf("metrics addr must bind loopback (got %q); use 127.0.0.1:%s", addr, port)
 	}
 	if strings.EqualFold(host, "localhost") {
+		ips, err := net.LookupIP("localhost")
+		if err != nil {
+			return fmt.Errorf("metrics addr localhost lookup failed: %w", err)
+		}
+		if len(ips) == 0 {
+			return fmt.Errorf("metrics addr localhost resolved to no addresses")
+		}
+		for _, ip := range ips {
+			if !ip.IsLoopback() {
+				return fmt.Errorf("metrics addr localhost resolves to non-loopback %s; use 127.0.0.1:%s", ip, port)
+			}
+		}
 		return nil
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))

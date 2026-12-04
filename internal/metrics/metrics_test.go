@@ -56,6 +56,16 @@ func TestServe_RejectsNonLoopback(t *testing.T) {
 	}
 }
 
+// TestValidateListenAddr_Localhost 验证 localhost 仅在解析为环回时通过。
+func TestValidateListenAddr_Localhost(t *testing.T) {
+	if err := ValidateListenAddr("localhost:9090"); err != nil {
+		t.Fatalf("正常 localhost 应通过: %v", err)
+	}
+	if err := ValidateListenAddr("127.0.0.1:9090"); err != nil {
+		t.Fatalf("127.0.0.1 应通过: %v", err)
+	}
+}
+
 // TestServe_ListenAndShutdown 验证 loopback 上监听 /metrics 后 context 取消可优雅退出。
 func TestServe_ListenAndShutdown(t *testing.T) {
 	ResetForTest()

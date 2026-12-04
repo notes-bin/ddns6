@@ -253,10 +253,20 @@ func Generate(params InitParams) error {
 		}
 		return fmt.Errorf("cannot write config file %s: %w", path, err)
 	}
-	defer f.Close()
+	written := false
+	defer func() {
+		_ = f.Close()
+		if !written {
+			_ = os.Remove(path) // 写失败时清理孤儿文件，避免下次误报 already exists
+		}
+	}()
 	if _, err := f.Write(buf.Bytes()); err != nil {
 		return fmt.Errorf("cannot write config file %s: %w", path, err)
 	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("cannot sync config file %s: %w", path, err)
+	}
+	written = true
 
 	fmt.Printf("Configuration file created at: %s\n", path)
 	switch {
