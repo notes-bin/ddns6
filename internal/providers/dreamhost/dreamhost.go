@@ -5,7 +5,8 @@
 //
 // 无记录 ID、无 TTL：以 (name, type, value) 唯一标识；
 // RecordInfo.ID 编码为 "name|value"。
-// ModifyRecord 先 add 新值再 remove 旧值，降低中断窗口丢记录风险。
+// ModifyRecord 先 add 新值再 remove 旧值，降低中断窗口丢记录风险；
+// 写路径串行化，避免并发 Modify 交错。
 //
 // 构造：NewClient(apiKey, opts…)。
 package dreamhost
@@ -13,12 +14,13 @@ package dreamhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
@@ -37,6 +39,7 @@ type Client struct {
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
+	mu         sync.Mutex // 串行化写路径，避免并发 add/remove 交错
 }
 
 // Option 客户端配置选项。
@@ -93,6 +96,13 @@ func recordID(name, value string) string {
 
 // AddRecord 添加 DNS 记录（dns-add_record）。DreamHost 不支持自定义 TTL。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.addRecordLocked(ctx, record)
+}
+
+// addRecordLocked 在已持有 mu 时执行 dns-add_record。
+func (c *Client) addRecordLocked(ctx context.Context, record ddns.RecordInfo) error {
 	name := normalizeName(record.Name)
 	slog.Debug("adding DreamHost DNS record", "module", "dreamhost", "name", name, "type", record.Type)
 
@@ -111,24 +121,46 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 // ModifyRecord 修改 DNS 记录：先 add 新值，再 remove 旧值（旧值取自 ID）。
 //
 // 先增后删可避免 add 失败时丢失原记录；新旧值相同则无需处理。
+// 删旧失败时会尝试回滚新建值；回滚仍失败则新旧可能并存。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if !strings.Contains(record.ID, "|") {
-		return fmt.Errorf("dreamhost: record ID must carry the old value (name|value) to modify a record")
+		return fmt.Errorf("dreamhost: record id must carry the old value (name|value) to modify a record")
 	}
 	oldValue := record.ValueFromID()
 	if oldValue == record.Value {
 		return nil
 	}
-	if err := c.AddRecord(ctx, record); err != nil {
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if err := c.addRecordLocked(ctx, record); err != nil {
 		return err
 	}
-	return c.DeleteRecord(ctx, ddns.RecordInfo{
+	if err := c.deleteRecordLocked(ctx, ddns.RecordInfo{
 		ID: record.ID, Name: record.Name, Zone: record.Zone, Type: record.Type, Value: oldValue,
-	})
+	}); err != nil {
+		// 删旧失败：回滚刚添加的新值，避免双记录残留
+		if rbErr := c.deleteRecordLocked(ctx, ddns.RecordInfo{
+			Name: record.Name, Zone: record.Zone, Type: record.Type, Value: record.Value,
+		}); rbErr != nil {
+			return fmt.Errorf("dreamhost: new aaaa %s added but failed to remove old %s (both may exist): %w",
+				record.Value, oldValue, errors.Join(err, rbErr))
+		}
+		return fmt.Errorf("dreamhost: failed to remove old %s after adding %s: %w", oldValue, record.Value, err)
+	}
+	return nil
 }
 
 // DeleteRecord 删除 DNS 记录（dns-remove_record）；值取自 ID，缺省回退到 Value。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.deleteRecordLocked(ctx, record)
+}
+
+// deleteRecordLocked 在已持有 mu 时执行 dns-remove_record。
+func (c *Client) deleteRecordLocked(ctx context.Context, record ddns.RecordInfo) error {
 	name := normalizeName(record.Name)
 	value := record.ValueFromID()
 	slog.Debug("deleting DreamHost DNS record", "module", "dreamhost", "name", name, "type", record.Type)
@@ -165,7 +197,11 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if normalizeName(r.Zone) != zone {
 			continue
 		}
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+			continue
+		}
+		// 跳过不可编辑记录，避免后续 Modify/Delete 必然失败
+		if r.Editable != "" && r.Editable != "1" {
 			continue
 		}
 		name := normalizeName(r.Record)
@@ -173,7 +209,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			ID:    recordID(name, r.Value),
 			Name:  name,
 			Zone:  zone,
-			Type:  r.Type,
+			Type:  strings.ToUpper(r.Type),
 			Value: r.Value,
 		})
 	}
@@ -187,8 +223,10 @@ func normalizeName(s string) string {
 
 // call 执行一次 API 命令（GET + key/cmd/format 查询参数），校验 result=success 并返回 data 原文。
 func (c *Client) call(ctx context.Context, cmd string, params url.Values) (json.RawMessage, error) {
-	q := url.Values{}
-	maps.Copy(q, params)
+	q := params.Clone()
+	if q == nil {
+		q = make(url.Values)
+	}
 	q.Set("key", c.apiKey)
 	q.Set("cmd", cmd)
 	q.Set("format", "json")

@@ -97,6 +97,58 @@ func TestClient_ModifyRecord_NoOldValue(t *testing.T) {
 	}
 }
 
+// TestClient_ModifyRecord_RemoveFails 验证删旧失败时回滚新建记录。
+func TestClient_ModifyRecord_RemoveFails(t *testing.T) {
+	var removed []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		cmd, value := q.Get("cmd"), q.Get("value")
+		switch {
+		case cmd == "dns-add_record":
+			_, _ = io.WriteString(w, `{"result":"success","data":"record_added"}`)
+		case cmd == "dns-remove_record" && value == "2001:db8::1":
+			_, _ = io.WriteString(w, `{"result":"error","data":"record_remove_failed"}`)
+		case cmd == "dns-remove_record" && value == "2001:db8::2":
+			removed = append(removed, value)
+			_, _ = io.WriteString(w, `{"result":"success","data":"record_removed"}`)
+		default:
+			_, _ = io.WriteString(w, `{"result":"error","data":"unexpected"}`)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", WithBaseURL(server.URL))
+	err := client.ModifyRecord(t.Context(), ddns.RecordInfo{
+		ID: "www.example.com|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2",
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if len(removed) != 1 || removed[0] != "2001:db8::2" {
+		t.Fatalf("expected rollback delete of new value 2001:db8::2, got %v", removed)
+	}
+}
+
+// TestClient_GetRecords_SkipsNonEditable 验证不可编辑记录被过滤。
+func TestClient_GetRecords_SkipsNonEditable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"result":"success","data":[
+			{"zone":"example.com","record":"www.example.com","type":"AAAA","value":"2001:db8::1","editable":"1"},
+			{"zone":"example.com","record":"locked.example.com","type":"AAAA","value":"2001:db8::9","editable":"0"}
+		]}`)
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", WithBaseURL(server.URL))
+	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 1 || records[0].Name != "www.example.com" {
+		t.Fatalf("expected only editable record, got %+v", records)
+	}
+}
+
 // TestClient_DeleteRecord 验证 remove 命令使用 ID 中的值。
 func TestClient_DeleteRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
