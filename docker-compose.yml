@@ -461,3 +461,16 @@ services:
   #     - --ttl=${TTL:-600}
   #     - --interval=${INTERVAL:-5m}
 
+  # Bunny.net
+  # ddns6-bunny:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - bunny
+  #     - --api-key=${BUNNY_API_KEY}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
