@@ -1,10 +1,10 @@
 // Package arvan 实现 ArvanCloud CDN DNS 的 ddns.DNSProvider。
 //
-// 认证：Authorization 头携带 API Token；token 不含授权方案前缀（如 "Apikey "）时自动补 "Apikey "。
+// 认证为 Authorization 头中的 API Token；无方案前缀时自动补 "Apikey "。
 //
-// DNS：/cdn/4.0/domains/{domain}/dns-records 的列表（分页）/ 创建 / 更新 / 删除。
-// Arvan 以小写返回记录类型（aaaa），本包统一转换为大写以便与编排层比较。
-// AAAA 记录值位于 value.ip，TTL 会向上取整到 Arvan 允许的取值。
+// 记录 API：/cdn/4.0/domains/{domain}/dns-records（列表分页、创建、更新、删除）。
+// 类型在响应中常为小写（aaaa），本包转为大写；AAAA 值取 value.ip。
+// TTL 向上取整到 Arvan 允许档位。GetRecords 将入参当作已注册域名（不探测更短 zone）。
 //
 // 构造：NewClient(token, opts…)。
 package arvan
