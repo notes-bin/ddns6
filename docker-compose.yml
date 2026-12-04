@@ -487,3 +487,16 @@ services:
   #     - --ttl=${TTL:-600}
   #     - --interval=${INTERVAL:-5m}
 
+  # Infomaniak
+  # ddns6-infomaniak:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - infomaniak
+  #     - --token=${INFOMANIAK_TOKEN}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+

@@ -39,6 +39,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/he"
 	"github.com/notes-bin/ddns6/internal/providers/hetzner"
 	"github.com/notes-bin/ddns6/internal/providers/huaweicloud"
+	"github.com/notes-bin/ddns6/internal/providers/infomaniak"
 	"github.com/notes-bin/ddns6/internal/providers/ionos"
 	"github.com/notes-bin/ddns6/internal/providers/linode"
 	"github.com/notes-bin/ddns6/internal/providers/namecheap"
@@ -604,6 +605,20 @@ var providerFactories = []providerFactory{
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return netlify.NewClient(cfg.Auth["token"]), nil
+		},
+	},
+	{
+		name: "infomaniak", short: "Infomaniak DNS - 需 --token",
+		flags: []providerFlag{
+			{name: "token", usage: "Infomaniak API Token (必填，需 domain:read / dns:read / dns:write)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return infomaniak.NewClient(getString(cmd, "token"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return infomaniak.NewClient(cfg.Auth["token"]), nil
 		},
 	},
 }
