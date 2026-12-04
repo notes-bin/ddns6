@@ -1,8 +1,12 @@
-// Package ns1 实现 NS1 (nsone.net) 的 ddns.DNSProvider。
+// Package ns1 实现 NS1（nsone.net）的 ddns.DNSProvider。
 //
-// 使用 X-NSONE-Key 请求头认证；zone 通过 GET /zones/{zone} 按 ZoneCandidates 探测。
-// NS1 以 RRset（zone + 域名 + 类型）为单位管理记录，没有独立的记录 ID：
+// 认证使用请求头 X-NSONE-Key。
+//
+// 记录以 RRset（zone + 主机名 + 类型）管理，无独立记录 ID：
 // PUT 创建、POST 整体替换 answers、DELETE 删除整个 RRset。
+// GetRecords 将每个 answer 展开为一条 RecordInfo，ID 编码为 "主机名|值"。
+//
+// zone 经 GET /zones/{zone} 按 ZoneCandidates 探测。
 //
 // 构造：NewClient(apiKey, opts…)。
 package ns1
