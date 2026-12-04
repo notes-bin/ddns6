@@ -25,6 +25,10 @@ func TestSplitDomain(t *testing.T) {
 		{name: "co_uk_多层", input: "sub.www.example.co.uk", rootDomain: "example.co.uk", wantRoot: "example.co.uk", wantSub: "sub.www"},
 
 		{name: "单段无根", input: "localhost", rootDomain: "", wantRoot: "localhost", wantSub: "@"},
+
+		{name: "尾点_有根", input: "www.example.com.", rootDomain: "example.com", wantRoot: "example.com", wantSub: "www"},
+		{name: "尾点_根域", input: "example.com.", rootDomain: "example.com.", wantRoot: "example.com", wantSub: "@"},
+		{name: "大小写_有根", input: "Www.Example.Com", rootDomain: "example.com", wantRoot: "example.com", wantSub: "www"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,12 +55,14 @@ func FuzzSplitDomain(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, fulldomain, rootDomain string) {
 		root, sub := SplitDomain(fulldomain, rootDomain)
-		if root == "" && fulldomain != "" {
+		nFull := normalizeDNSName(fulldomain)
+		nRoot := normalizeDNSName(rootDomain)
+		if root == "" && nFull != "" {
 			t.Fatalf("非空输入时 root 不应为空: fulldomain=%q rootDomain=%q", fulldomain, rootDomain)
 		}
 		_ = sub
-		if rootDomain != "" && fulldomain == rootDomain {
-			if root != rootDomain || sub != "@" {
+		if nRoot != "" && nFull == nRoot {
+			if root != nRoot || sub != "@" {
 				t.Fatalf("apex: got (%q,%q)", root, sub)
 			}
 		}

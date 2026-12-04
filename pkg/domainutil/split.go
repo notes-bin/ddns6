@@ -12,15 +12,21 @@ import "strings"
 // 可正确处理 example.co.uk 等多部分 TLD；为空时回退为取最后两段作为根域名
 // （兼容旧调用方，多部分 TLD 在此路径下不准确）。
 //
-// 返回值约定：apex（主机名即根域名）时 subDomain 为 "@"。
+// 入参会先规范化（小写、去掉尾点），与 ZoneCandidates 一致。
+// 返回值约定：apex（主机名即根域名）时 subDomain 为 "@"；root/sub 均为规范化结果。
 //
 // 例如：
 //
 //	SplitDomain("www.example.com", "example.com")      -> ("example.com", "www")
+//	SplitDomain("www.example.com.", "example.com")     -> ("example.com", "www")
 //	SplitDomain("example.com", "example.com")           -> ("example.com", "@")
 //	SplitDomain("sub.www.example.com", "example.com")  -> ("example.com", "sub.www")
 //	SplitDomain("www.example.co.uk", "example.co.uk")  -> ("example.co.uk", "www")
 func SplitDomain(fulldomain, rootDomain string) (root, subDomain string) {
+	// 与 ZoneCandidates 对齐：小写并去掉尾点，避免 "www.example.com." / 大小写导致错拆
+	fulldomain = normalizeDNSName(fulldomain)
+	rootDomain = normalizeDNSName(rootDomain)
+
 	if rootDomain != "" {
 		if fulldomain == rootDomain {
 			return rootDomain, "@"
@@ -42,6 +48,11 @@ func SplitDomain(fulldomain, rootDomain string) (root, subDomain string) {
 	}
 	subDomain = strings.Join(parts[:len(parts)-2], ".")
 	return root, subDomain
+}
+
+// normalizeDNSName 将 DNS 名规范为小写、无尾点形式。
+func normalizeDNSName(s string) string {
+	return strings.ToLower(strings.TrimSuffix(s, "."))
 }
 
 // ZoneCandidates 返回按从长到短排列的 zone 查找候选列表。
@@ -66,7 +77,7 @@ func SplitDomain(fulldomain, rootDomain string) (root, subDomain string) {
 //	ZoneCandidates("localhost")         → ["localhost"]
 //	ZoneCandidates("") / ZoneCandidates(".") → nil
 func ZoneCandidates(fulldomain string) []string {
-	candidate := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
+	candidate := normalizeDNSName(fulldomain)
 	if candidate == "" {
 		return nil
 	}
