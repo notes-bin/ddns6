@@ -3,7 +3,7 @@
 # ============================================================
 
 # ---------- 构建阶段 ----------
-FROM golang:1.27.2-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 
