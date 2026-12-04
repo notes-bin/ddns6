@@ -94,9 +94,15 @@ type createRecordBody struct {
 // AddRecord 添加 DNS 记录。
 // hostname 为相对名；apex 使用 "@"（与 acme.sh dns_netlify 一致）。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
+	_, err := c.addRecord(ctx, record)
+	return err
+}
+
+// addRecord 创建记录并返回新记录 ID（响应无 id 时返回空串）。
+func (c *Client) addRecord(ctx context.Context, record ddns.RecordInfo) (string, error) {
 	zoneID, hostname, err := c.resolveRecord(ctx, record.Name, record.Zone)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	body, err := json.Marshal(createRecordBody{
@@ -106,31 +112,46 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 		TTL:      ddns.RecordTTL(record.TTL),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to marshal record: %w", err)
+		return "", fmt.Errorf("failed to marshal record: %w", err)
 	}
 
 	path := fmt.Sprintf("/dns_zones/%s/dns_records", url.PathEscape(zoneID))
 	slog.Debug("adding Netlify DNS record", "module", "netlify", "zone_id", zoneID, "hostname", hostname, "type", record.Type)
 
-	_, err = c.doRequest(ctx, http.MethodPost, path, body)
+	respBody, err := c.doRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
-		return err
+		return "", err
 	}
 
+	var created dnsRecord
+	if len(respBody) > 0 {
+		_ = json.Unmarshal(respBody, &created)
+	}
 	slog.Info("Netlify DNS record added successfully", "module", "netlify", "hostname", hostname, "type", record.Type, "ipv6", record.Value)
-	return nil
+	return created.ID, nil
 }
 
 // ModifyRecord 修改 DNS 记录。
-// Netlify API 无 PUT/PATCH，按官方建议先新增再删除旧记录，减少切换空窗。
+// Netlify API 无 PUT/PATCH，按官方建议先新增再删除旧记录；删旧失败时回滚新建。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("netlify modify requires record id")
 	}
-	if err := c.AddRecord(ctx, record); err != nil {
+	newID, err := c.addRecord(ctx, record)
+	if err != nil {
 		return err
 	}
-	return c.DeleteRecord(ctx, record)
+	if err := c.DeleteRecord(ctx, record); err != nil {
+		if newID != "" {
+			rollback := record
+			rollback.ID = newID
+			if rbErr := c.DeleteRecord(ctx, rollback); rbErr != nil {
+				return fmt.Errorf("netlify modify: delete old failed: %w (rollback new %s also failed: %v)", err, newID, rbErr)
+			}
+		}
+		return fmt.Errorf("netlify modify: delete old failed after add: %w", err)
+	}
+	return nil
 }
 
 // DeleteRecord 删除 DNS 记录。

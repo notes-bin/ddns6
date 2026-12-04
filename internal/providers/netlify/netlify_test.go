@@ -215,6 +215,39 @@ func TestClient_ModifyRecord(t *testing.T) {
 	}
 }
 
+// TestClient_ModifyRecord_Rollback 验证删旧失败时回滚新建记录。
+func TestClient_ModifyRecord_Rollback(t *testing.T) {
+	var deleted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/dns_zones":
+			json.NewEncoder(w).Encode([]dnsZone{{ID: "zone-1", Name: "example.com"}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dns_records"):
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(dnsRecord{ID: "rec-new"})
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/rec-42"):
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/rec-new"):
+			deleted = append(deleted, "rec-new")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL))
+	err := client.ModifyRecord(t.Context(), ddns.RecordInfo{
+		Name: "www.example.com", Zone: "example.com", ID: "rec-42", Type: "AAAA", Value: "2001:db8::3", TTL: 600,
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if len(deleted) != 1 || deleted[0] != "rec-new" {
+		t.Fatalf("expected rollback delete of rec-new, got %v", deleted)
+	}
+}
+
 // TestClient_DeleteRecord 验证 DeleteRecord 发送 DELETE 请求。
 func TestClient_DeleteRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
