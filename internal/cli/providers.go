@@ -22,6 +22,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/aws"
 	"github.com/notes-bin/ddns6/internal/providers/azure"
 	"github.com/notes-bin/ddns6/internal/providers/baiducloud"
+	"github.com/notes-bin/ddns6/internal/providers/bunny"
 	"github.com/notes-bin/ddns6/internal/providers/cloudflare"
 	"github.com/notes-bin/ddns6/internal/providers/desec"
 	"github.com/notes-bin/ddns6/internal/providers/digitalocean"
@@ -574,6 +575,20 @@ var providerFactories = []providerFactory{
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return scaleway.NewClient(cfg.Auth["token"]), nil
+		},
+	},
+	{
+		name: "bunny", short: "Bunny.net DNS - 需 --api-key",
+		flags: []providerFlag{
+			{name: "api-key", usage: "Bunny.net API Access Key (必填)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return bunny.NewClient(getString(cmd, "api-key"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return bunny.NewClient(cfg.Auth["api_key"]), nil
 		},
 	},
 }

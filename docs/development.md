@@ -72,7 +72,7 @@ ddns6/
 │   └── ddns6/main.go                # 程序入口（仅调用 cli.Execute）
 ├── internal/
 │   ├── cli/                         # Cobra：run / init / check / list / records / clean …
-│   │   └── providers.go             # providerFactories（当前 30 家）
+│   │   └── providers.go             # providerFactories（当前 31 家）
 │   ├── config/                      # 配置读写；Unix 0600 fail-closed
 │   ├── ddns/                        # 触发、单飞同步、records/clean
 │   ├── httputil/                    # HTTP 客户端、脱敏、有界读体
