@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -203,6 +204,16 @@ func TestHelpArgRequested_Commands(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHelpSkipsLogFile 验证纯帮助不因不可写 --log-file 失败。
+func TestHelpSkipsLogFile(t *testing.T) {
+	bad := filepath.Join(t.TempDir(), "missing-dir", "ddns6.log")
+	out, err := helpOutput(t, "help", "tencent", "--log-file", bad)
+	if err != nil {
+		t.Fatalf("help 不应因坏 log-file 失败: %v\n%s", err, out)
+	}
+	requireContains(t, out, "secret-id")
 }
 
 // TestInitInvalidProvider_NoGeneratingLine 验证无效运营商时不打印 generating。

@@ -164,8 +164,12 @@ var rootCmd = &cobra.Command{
 			return nil
 		}
 
-		// version / init / list 只做本地输出，无需落盘日志
-		if cmd.Name() == "version" || cmd.Name() == "init" || cmd.Name() == "list" {
+		// 本地只读命令 / 纯帮助：不打开日志文件，避免副作用与不可写路径导致 help 失败
+		switch cmd.Name() {
+		case "version", "init", "list", "help", "completion":
+			return nil
+		}
+		if helpArgRequested(args) {
 			return nil
 		}
 

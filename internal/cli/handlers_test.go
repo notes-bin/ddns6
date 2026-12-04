@@ -72,7 +72,7 @@ func listCleanFlags(t *testing.T) *cobra.Command {
 }
 
 // withArgs 临时替换 os.Args，并在测试结束时恢复。
-// 同时重置根命令持久化 flag（尤其是 -V/--version），避免上次解析残留污染后续用例。
+// 同时重置整棵命令树的本地/持久化 flag，避免 OnceFunc 单例下上次解析残留污染后续用例。
 func withArgs(t *testing.T, args ...string) {
 
 	t.Helper()
@@ -81,7 +81,24 @@ func withArgs(t *testing.T, args ...string) {
 	os.Args = args
 
 	initRootCmd()
-	rootCmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+	resetCommandTreeFlags(rootCmd)
+}
+
+// resetCommandTreeFlags 递归将命令及其子命令的 flag 恢复为默认值。
+func resetCommandTreeFlags(cmd *cobra.Command) {
+	resetFlagSet(cmd.LocalFlags())
+	resetFlagSet(cmd.PersistentFlags())
+	for _, c := range cmd.Commands() {
+		resetCommandTreeFlags(c)
+	}
+}
+
+// resetFlagSet 将 FlagSet 中全部 flag 复位为 DefValue，并清除 Changed。
+func resetFlagSet(fs *pflag.FlagSet) {
+	if fs == nil {
+		return
+	}
+	fs.VisitAll(func(f *pflag.Flag) {
 		_ = f.Value.Set(f.DefValue)
 		f.Changed = false
 	})
