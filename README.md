@@ -23,6 +23,24 @@
 - 配置文件 Unix 权限 fail-closed（`0600`）；Docker 默认挂载配置、非 root
 - `check` / `list` / `records` / `clean`；可选 loopback Prometheus `--metrics-addr`
 
+## 支持的 DNS 运营商
+
+内置 **33** 家，与 `ddns6 list` / `internal/cli/providers.go` 一致。常用示例：
+
+| 类别 | CLI 名称（节选） |
+|------|------------------|
+| 云厂商 DNS | `tencent` `alicloud` `huaweicloud` `baiducloud` `aws` `gcloud` `azure` |
+| 国际 DNS / 注册商 | `cloudflare` `godaddy` `porkbun` `namecheap` `namesilo` `gandi` `bunny` |
+| VPS / 边缘 | `digitalocean` `linode` `vultr` `hetzner` `scaleway` `exoscale` `vercel` `netlify` |
+| 其他 | `dnspod` `dpi` `dnsimple` `desec` `ionos` `dynv6` `infomaniak` |
+| 仅更新（无 records/clean） | `duckdns` `he` `noip` `dnsexit` |
+
+完整对照表、认证字段与配置示例见 [DNS 运营商](docs/providers.md)。本地快速查看：
+
+```bash
+ddns6 list
+```
+
 ## 快速开始
 
 ### 安装
@@ -54,6 +72,11 @@ ddns6 run tencent \
   --subdomain @ \
   --secret-id YOUR_SECRET_ID \
   --secret-key YOUR_SECRET_KEY
+
+# 其他运营商示例（认证 flag 因家而异，见 ddns6 run <provider> --help）
+ddns6 run cloudflare --domain example.com --subdomain www --api-token YOUR_TOKEN
+ddns6 run gandi --domain example.com --subdomain @ --token YOUR_GANDI_PAT
+ddns6 run bunny --domain example.com --subdomain www --api-key YOUR_BUNNY_KEY
 ```
 
 启动后会先同步一次 IPv6。Linux：Netlink 在地址变化时及时同步，同时按 `--interval`（默认 `5m`）定期核对远端记录；其他平台仅按该间隔轮询。每次同步都会 `GetRecords`，记录被删会自动补回。
