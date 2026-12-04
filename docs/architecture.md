@@ -41,7 +41,8 @@ flowchart TD
 | 指标 | `internal/metrics` | 可选 loopback `/metrics` |
 | IPv6 | `internal/ipaddr` | 多 Fetcher 竞速 |
 | 域名工具 | `pkg/domainutil` | `SplitDomain`、`ZoneCandidates` |
-| 运营商 | `internal/providers/*` | 各 DNS API；`GetRecords` 应对 root 返回 zone 内该类型全部记录 |
+| 运营商 | `internal/providers/*` + `providerreg` | 各 DNS API 自注册；`GetRecords` 应对 root 返回 zone 内该类型全部记录 |
+| 实现辅助 | `internal/providerkit` | zone 探测约定、分页、HTTP 状态分类（可选采用） |
 
 ## 地址变化触发
 

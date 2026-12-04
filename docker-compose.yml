@@ -3,11 +3,13 @@
 #
 # 使用方式：
 #   1. cp .env.example .env，填入配置（勿提交 .env）
-#   2. 默认启用 ddns6-config（配置文件模式，密钥不进进程参数）
-#   3. 或：取消注释某一 CLI provider 服务（仅受控环境）
+#   2. 默认启用 ddns6-config（配置文件模式，密钥不进进程参数）【推荐】
+#   3. 或：取消注释下方某一 CLI provider 服务（仅受控环境；示例非全量）
 #   4. docker compose up -d
 #
-# 安全约定（对齐 docker-patterns）：
+# 运营商全量名单以 `ddns6 list` / docs/providers.md 为准；新增运营商不必改本文件。
+#
+# 安全约定：
 #   - 密钥优先放 ~/.ddns6/config.yaml，避免出现在 docker inspect / ps
 #   - 镜像以非 root (uid 10001) 运行；只读根文件系统 + tmpfs
 #   - 默认 DDNS6_LOG_FILE 为空（仅 stderr），避免只读根 FS 无法创建 ddns6.log

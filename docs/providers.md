@@ -14,43 +14,47 @@
 
 ## 对照表
 
-共 33 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
+下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
-| 运营商 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
-|--------|---------|---------|----------------------|---------------|------|
-| 腾讯云 DNSPod | `tencent` | `--secret-id` `--secret-key` | `secret_id` `secret_key` | 支持 | DNSPod API v3 |
-| Cloudflare | `cloudflare` | `--api-token` | `api_token` | 支持 | API Token 需 DNS:Edit 权限 |
-| 阿里云 DNS | `alicloud` | `--access-key-id` `--access-key-secret` | `access_key_id` `access_key_secret` | 支持 | 默认 ACS3 **v3**；可选 `--sign-version v1` |
-| GoDaddy | `godaddy` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | 凭据来自 GoDaddy Developer Portal |
-| 华为云 DNS | `huaweicloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | IAM 用户 Access Key |
-| DuckDNS | `duckdns` | `--token` | `token` | 受限 | 免费 DDNS，API 仅更新 |
-| No-IP | `noip` | `--username` `--password` | `username` `password` | 受限 | 经典 DDNS，API 仅更新 |
-| Hurricane Electric | `he` | `--password` | `password` | 受限 | HE DNS DDNS Key，API 仅更新 |
-| Dynv6 | `dynv6` | `--token` | `token` | 支持 | 免费 IPv6 DDNS |
-| Porkbun | `porkbun` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | API Key + Secret Key |
-| DigitalOcean | `digitalocean` | `--token` | `token` | 支持 | API Token 需 write 权限 |
-| 百度云 BCD | `baiducloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | |
-| DNSPod 旧版 | `dnspod` | `--login-token` | `login_token` | 支持 | 格式 `ID,Token` |
-| deSEC.io | `desec` | `--token` | `token` | 支持 | |
-| Linode (Akamai) | `linode` | `--api-key` | `api_key` | 支持 | Personal Access Token，DNS API v4 |
-| NameSilo | `namesilo` | `--api-key` | `api_key` | 支持 | |
-| IONOS | `ionos` | `--prefix` `--secret` | `prefix` `secret` | 支持 | API Key 前缀与 Secret |
-| Hetzner Cloud | `hetzner` | `--token` | `token` | 支持 | API Token 需 DNS 权限 |
-| AWS Route 53 | `aws` | `--access-key-id` `--secret-access-key` | `access_key_id` `secret_access_key` | 支持 | 可选 `--session-token`（IAM Role / STS） |
-| Google Cloud DNS | `gcloud` | `--project` `--access-token` | `project` `access_token` | 支持 | REST 调用，不依赖 gcloud CLI |
-| Azure DNS | `azure` | `--subscription-id` `--tenant-id` `--client-id` `--client-secret` | `subscription_id` `tenant_id` `client_id` `client_secret` | 支持 | Service Principal 四字段 |
-| Namecheap | `namecheap` | `--api-key` `--username` `--client-ip` | `api_key` `username` `client_ip` | 支持 | `client_ip` 须在 Namecheap API 白名单 |
-| DNSPod 国际版 | `dpi` | `--login-token` | `login_token` | 支持 | 格式 `ID,Key` |
-| DNSExit | `dnsexit` | `--api-key` | `api_key` | 受限 | JSON DNS API，无列表查询 |
-| DNSimple | `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | 可选 `--account-id` |
-| Exoscale | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | EXO2-HMAC-SHA256 |
-| Vercel | `vercel` | `--token` | `token` | 支持 | Vercel DNS REST API |
-| Vultr | `vultr` | `--api-key` | `api_key` | 支持 | Vultr DNS API v2 |
-| Gandi LiveDNS | `gandi` | `--token` | `token` | 支持 | LiveDNS v5，Bearer PAT；rrset PUT/DELETE |
-| Scaleway | `scaleway` | `--token` | `token` | 支持 | Domain DNS v2beta1（`X-Auth-Token`）；分页拉取 |
-| Bunny.net | `bunny` | `--api-key` | `api_key` | 支持 | AccessKey；zone 最长匹配；AAAA 类型码=1 |
-| Netlify | `netlify` | `--token` | `token` | 支持 | DNS zones REST；Modify 先增后删并回滚 |
-| Infomaniak | `infomaniak` | `--token` | `token` | 支持 | API v2；apex `source` 为空串 |
+<!-- BEGIN:PROVIDER_TABLE -->
+共 33 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+
+| CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
+|----------|---------|----------------------|---------------|------|
+| `alicloud` | `--access-key-id` `--access-key-secret` | `access_key_id` `access_key_secret` | 支持 | Alibaba Cloud DNS - 需 --access-key-id 和 --access-key-secret |
+| `aws` | `--access-key-id` `--secret-access-key` | `access_key_id` `secret_access_key` | 支持 | AWS Route 53 - 需 --access-key-id 和 --secret-access-key |
+| `azure` | `--subscription-id` `--tenant-id` `--client-id` `--client-secret` | `subscription_id` `tenant_id` `client_id` `client_secret` | 支持 | Azure DNS - 需 --subscription-id、--tenant-id、--client-id、--client-secret |
+| `baiducloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | Baidu Cloud DNS - 需 --access-key 和 --secret-key |
+| `bunny` | `--api-key` | `api_key` | 支持 | Bunny.net DNS - 需 --api-key |
+| `cloudflare` | `--api-token` | `api_token` | 支持 | Cloudflare DNS - 需 --api-token |
+| `desec` | `--token` | `token` | 支持 | deSEC.io DNS - 需 --token |
+| `digitalocean` | `--token` | `token` | 支持 | DigitalOcean DNS API - 需 --token |
+| `dnsexit` | `--api-key` | `api_key` | 受限 | DNSExit - 需 --api-key |
+| `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | DNSimple - 需 --oauth-token |
+| `dnspod` | `--login-token` | `login_token` | 支持 | DNSPod (legacy API) - 需 --login-token |
+| `dpi` | `--login-token` | `login_token` | 支持 | DNSPod.com 国际版 - 需 --login-token (ID,Key) |
+| `duckdns` | `--token` | `token` | 受限 | DuckDNS (free DDNS) - 需 --token |
+| `dynv6` | `--token` | `token` | 支持 | Dynv6 (free IPv6 DDNS) - 需 --token |
+| `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | Exoscale - 需 --api-key 和 --secret-key |
+| `gandi` | `--token` | `token` | 支持 | Gandi LiveDNS - 需 --token |
+| `gcloud` | `--project` `--access-token` | `project` `access_token` | 支持 | Google Cloud DNS - 需 --project 和 --access-token |
+| `godaddy` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | GoDaddy DNS - 需 --api-key 和 --api-secret |
+| `he` | `--password` | `password` | 受限 | Hurricane Electric DNS (free DNS hosting) - 需 --password |
+| `hetzner` | `--token` | `token` | 支持 | Hetzner Cloud DNS - 需 --token |
+| `huaweicloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | Huawei Cloud DNS - 需 --access-key 和 --secret-key |
+| `infomaniak` | `--token` | `token` | 支持 | Infomaniak DNS - 需 --token |
+| `ionos` | `--prefix` `--secret` | `prefix` `secret` | 支持 | IONOS DNS - 需 --prefix 和 --secret |
+| `linode` | `--api-key` | `api_key` | 支持 | Linode (Akamai) DNS API v4 - 需 --api-key |
+| `namecheap` | `--api-key` `--username` `--client-ip` | `api_key` `username` `client_ip` | 支持 | Namecheap DNS - 需 --api-key、--username、--client-ip |
+| `namesilo` | `--api-key` | `api_key` | 支持 | NameSilo DNS - 需 --api-key |
+| `netlify` | `--token` | `token` | 支持 | Netlify DNS - 需 --token |
+| `noip` | `--username` `--password` | `username` `password` | 受限 | No-IP (classic DDNS) - 需 --username 和 --password |
+| `porkbun` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | Porkbun DNS API - 需 --api-key 和 --api-secret |
+| `scaleway` | `--token` | `token` | 支持 | Scaleway Domain DNS - 需 --token |
+| `tencent` | `--secret-id` `--secret-key` | `secret_id` `secret_key` | 支持 | Tencent Cloud DNS (DNSPod API v3) - 需 --secret-id 和 --secret-key |
+| `vercel` | `--token` | `token` | 支持 | Vercel - 需 --token |
+| `vultr` | `--api-key` | `api_key` | 支持 | Vultr - 需 --api-key |
+<!-- END:PROVIDER_TABLE -->
 
 ## 受限运营商
 
@@ -238,6 +242,27 @@ ddns6 run infomaniak --domain example.com --subdomain www --token YOUR_INFOMANIA
 ```
 
 Token 需具备 domain/dns 读写范围。apex 记录的 `source` 为空字符串；`--domain` / `domain` 应填写真实 DNS zone。
+
+### 本批新增运营商（配置摘录）
+
+```yaml
+# ovh（可选 endpoint: ovh-eu / ovh-us / ovh-ca）
+provider: ovh
+auth:
+  application_key: "..."
+  application_secret: "..."
+  consumer_key: "..."
+  # endpoint: ovh-eu
+
+# cloudns（auth_id 与 sub_auth_id 二选一）
+provider: cloudns
+auth:
+  auth_id: "..."          # 或 sub_auth_id
+  auth_password: "..."
+
+# ns1 / namecom / luadns / simply / dreamhost / servercow / arvan / conoha
+# 字段见上表；conoha 另需 identity_api（Identity 服务 URL）与 tenant_id
+```
 
 ## 注意事项
 

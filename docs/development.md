@@ -1,6 +1,6 @@
 # 开发指南
 
-本文说明本地开发、构建与测试、CI/Release、目录结构，以及如何新增 DNS 运营商。架构见 [`docs/architecture.md`](architecture.md)，运营商见 [`docs/providers.md`](providers.md)，部署见 [`docs/deployment.md`](deployment.md)。
+本文说明本地开发、构建与测试、CI/Release、目录结构，以及如何新增 DNS 运营商。架构见 [`docs/architecture.md`](architecture.md)，运营商见 [`docs/providers.md`](providers.md)，候选盘点见 [`docs/provider-candidates.md`](provider-candidates.md)，部署见 [`docs/deployment.md`](deployment.md)。
 
 ## 开发环境
 
@@ -23,117 +23,106 @@ go version   # 应显示 go1.27.4 或更高
 | 命令 | 说明 |
 |------|------|
 | `make build` | 编译当前平台到 `bin/ddns6`，注入 Version / Commit / buildAt |
-| `make all` | 编译全部平台（等价于依次 `linux-build` + `mac-build` + `windows-build`） |
-| `make linux-build` | Linux amd64 + arm64 |
-| `make mac-build` | macOS amd64 + arm64 |
-| `make windows-build` | Windows amd64 + arm64（`.exe`） |
+| `make all` | 编译全部平台 |
 | `make test` | `go test -v ./...` |
 | `make fmt` | `go fmt ./...` |
-| `make release` | 全平台编译并打包到 `dist/`（`COPYFILE_DISABLE=1`，避免 macOS `._*` 元数据） |
-| `make install` | 安装到 `$GOPATH/bin` 或 `$GOBIN` |
-| `make run` / `make clean` / `make help` | 运行、清理 `bin/`+`dist/`、帮助 |
-
-### Docker
-
-| 命令 | 说明 |
-|------|------|
-| `make docker-build` | 构建镜像 `ddns6` |
-| `make docker-run` | host 网络 + `NET_ADMIN`，挂载 `~/.ddns6` |
-| `make docker-up` / `logs` / `down` | Compose 启停与日志 |
+| `make release` | 全平台编译并打包到 `dist/` |
+| `make install` / `make run` / `make clean` / `make help` | 安装、运行、清理、帮助 |
 
 ### 与 CI 对齐的检查
-
-推送前建议执行与 `.github/workflows/test.yml` 相同的检查：
 
 ```bash
 go mod verify
 go tool govulncheck ./...
 golangci-lint run ./...
 go vet ./...
+go test ./internal/providers/all/ -run TestDocsSyncedWithRegistry -count=1
 go test ./... -race -count=1 -coverprofile=coverage.out -covermode=atomic
 go tool cover -func=coverage.out | tail -n 1   # 总覆盖率须 ≥ 80%
+```
+
+文档对照表与 README 数量由注册表生成：
+
+```bash
+go generate ./internal/providerreg/...
+# 等价: go run ./internal/providerreg/cmd/gendocs
 ```
 
 ## CI 与 Release
 
 | Workflow | 触发 | 行为 |
 |----------|------|------|
-| `test.yml` | push / PR → `main` | `go mod verify`、`govulncheck`、`golangci-lint`、`go vet`、`go test -race -cover`，覆盖率 &lt; 80% 失败 |
+| `test.yml` | push / PR → `main` | 模块校验、govulncheck、golangci-lint、**文档/注册表一致性**、`go test -race -cover`（≥80%） |
 | `release.yml` | tag `v*` | 质量门禁后矩阵构建并上传 GitHub Release |
-
-- Go 版本：`1.27.4`
-- Release 产物：`ddns6_<goos>_<goarch>.tar.gz`（含二进制、`LICENSE`、`README.md`）
 
 ## 项目结构
 
 ```
 ddns6/
-├── cmd/
-│   └── ddns6/main.go                # 程序入口（仅调用 cli.Execute）
+├── cmd/ddns6/main.go
 ├── internal/
-│   ├── cli/                         # Cobra：run / init / check / list / records / clean …
-│   │   └── providers.go             # providerFactories（当前 33 家）
-│   ├── config/                      # 配置读写；Unix 0600 fail-closed
-│   ├── ddns/                        # 触发、单飞同步、records/clean
-│   ├── httputil/                    # HTTP 客户端、脱敏、有界读体
-│   ├── ipaddr/                      # IPv6 多源竞速
-│   ├── metrics/                     # 可选 loopback Prometheus
-│   └── providers/                   # 各运营商 DNS API
-├── pkg/
-│   └── domainutil/                  # SplitDomain、ZoneCandidates
-├── docs/                            # 用户手册（不含 superpowers 流程稿）
-├── .github/workflows/
-│   ├── test.yml
-│   └── release.yml
-├── Dockerfile
-├── docker-compose.yml               # 默认 ddns6-config 挂载模式
-├── Makefile
-└── go.mod
+│   ├── cli/                 # Cobra；通过 providerreg + providers/all 挂载子命令
+│   ├── config/
+│   ├── ddns/                # 编排
+│   ├── httputil/
+│   ├── ipaddr/
+│   ├── metrics/
+│   ├── providerreg/         # 唯一注册表（Capability、Flag、New）
+│   │   └── cmd/gendocs/     # 文档生成
+│   ├── providerkit/         # zone/分页/HTTP 状态等薄辅助
+│   └── providers/
+│       ├── all/             # 空白 import 全部运营商（触发 init 注册）
+│       └── <name>/          # 实现 + register.go
+├── pkg/domainutil/
+├── docs/
+└── .github/workflows/
 ```
 
 | 路径 | 职责 |
 |------|------|
-| `internal/cli/providers.go` | 注册工厂；`optional` flag 不强制非空 |
-| `internal/ddns` | 编排；同根域一次 `GetRecords` |
-| `internal/httputil` | `NewHTTPClient`（同主机重定向）、`RedactSecrets` |
-| `pkg/domainutil` | zone 后缀候选 `ZoneCandidates` |
-| `internal/providers/*` | 实现 `ddns.DNSProvider` |
+| `internal/providerreg` | `Register` / `All` / `Lookup`；与 Cobra 无关 |
+| `internal/providers/all` | 汇总空白 import；新增运营商只改这里 + 新包 |
+| `internal/providers/<name>/register.go` | `init` 自注册 Descriptor（含 Capability） |
+| `internal/providerkit` | 新包优先使用的 zone/分页/状态分类辅助 |
+| `internal/cli` | 遍历 registry 挂命令；配置模式 `NewFromAuth` |
+| `pkg/domainutil` | `ZoneCandidates` / `SplitDomain` |
 
 ## 新增 DNS 运营商
 
-遵循 `internal/cli/providers.go` 文件头注释。
+### 入库标准
 
-### 1. 实现 Provider
+- 官方 API 能支撑 AAAA **查/增/改/删**，或明确 **UpdateOnly**（如 duckdns）。
+- acme.sh 仅作鉴权/endpoint 参考，不搬运 TXT 脚本。
+- 仅 TXT / 无文档支撑 AAAA 的不进主线（见 `docs/provider-candidates.md`）。
 
-在 `internal/providers/<name>/` 实现 `DNSProvider`，并写清包注释（认证方式、zone/apex 约定、特殊更新语义）。
+### 步骤
 
-`GetRecords(ctx, root, type)` 应返回该 zone 下该类型的**全部**记录（编排层按子域名过滤；列表 API 须处理分页）。zone 探测优先用 `domainutil.ZoneCandidates`（从长到短），缓存命中不得跳过更长候选；鉴权类错误应透传而非统一成 not found。路径段使用 `url.PathEscape`；出站客户端优先 `httputil.NewHTTPClient`。
+1. **实现** `internal/providers/<name>/`：`DNSProvider` + httptest 单测；包注释写清认证、zone/apex、特殊语义。优先用 `httputil`、`domainutil`、`providerkit`。
+2. **注册** `register.go`：`providerreg.Register`，声明 `Full` 或 `UpdateOnly`；`New(auth map[string]string)` 用 snake_case 键。
+3. **汇总** 在 `internal/providers/all/all.go` 追加一行空白 import。
+4. **文档** `go generate ./internal/providerreg/...`；按需补 `docs/providers.md` 配置示例与 `.env.example` 注释。
+5. **候选表** 更新 `docs/provider-candidates.md`（`done` / 移出短名单）。
+6. **验证**（见上「与 CI 对齐」）。
 
-### 2. 注册工厂
+`GetRecords(ctx, root, type)` 须返回该 zone 下该类型的**全部**记录（含分页）。zone 探测最长后缀优先；**仅**在「不存在」时可试下一候选，401/403/5xx 须透传（可用 `providerkit.ClassifyZoneHTTP`）。
 
-在 `providerFactories` 追加：`name`、`flags`（可选参数设 `optional: true`）、`run`、`fromConfig`。
+### 批量接入流程（Phase 4 清单）
 
-### 3. 受限 API
+每家 **一个 PR**，建议每批 3～5 家：
 
-仅更新、无查询/删除时：设置 `noListClean: true`（`isUpdateOnlyProvider` 据此判断）。
+- [ ] 读官方 API（AAAA CRUD）+ 对照 acme.sh 仅看鉴权/URL
+- [ ] 实现包 + 单测（zone / apex / 非 404 不降级 / Modify 语义）
+- [ ] `register.go` + `all` import + Capability
+- [ ] `go generate ./internal/providerreg/...`
+- [ ] `go test ./... -race` 与 docs sync 测试通过
+- [ ] 更新 `provider-candidates.md`
+- [ ] PR 标题：`feat(<name>): 新增 <厂商> DNS 运营商`
 
-### 4. 文档与部署
-
-更新 `docs/providers.md`（对照表 + 配置示例）、`README.md` 中的运营商数量、`docker-compose.yml`、`.env.example`；CLI kebab-case ↔ 配置 snake_case。
-
-### 5. 验证
-
-```bash
-make fmt
-go vet ./...
-go test ./... -race -count=1
-golangci-lint run ./...
-make build
-```
+`docker-compose.yml` 以 **config 挂载**（`ddns6-config`）为主路径；逐家 CLI 服务块仅为示例，新增运营商**不必**同步改 compose（避免 500+ 行手工维护）。
 
 ## 贡献约定
 
 - 提交前 `make fmt`；并发路径注意 `-race`
-- 行为 / flag / 配置变更时同步 `README.md` 与 `docs/*`
-- 覆盖率保持 ≥ 80%（与 CI 门禁一致）
+- 行为 / flag / 配置变更时同步文档；对照表以 gendocs 为准
+- 覆盖率保持 ≥ 80%
 - 发布：维护者打 `v*` tag 触发 `release.yml`

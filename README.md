@@ -25,7 +25,7 @@
 
 ## 支持的 DNS 运营商
 
-内置 **33** 家，与 `ddns6 list` / `internal/cli/providers.go` 一致。常用示例：
+内置 **33** 家，与 `ddns6 list` / `providerreg` 一致。常用示例：
 
 | 类别 | CLI 名称（节选） |
 |------|------------------|
