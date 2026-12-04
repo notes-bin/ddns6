@@ -39,6 +39,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/ovh"
 	_ "github.com/notes-bin/ddns6/internal/providers/porkbun"
 	_ "github.com/notes-bin/ddns6/internal/providers/scaleway"
+	_ "github.com/notes-bin/ddns6/internal/providers/simply"
 	_ "github.com/notes-bin/ddns6/internal/providers/tencent"
 	_ "github.com/notes-bin/ddns6/internal/providers/vercel"
 	_ "github.com/notes-bin/ddns6/internal/providers/vultr"

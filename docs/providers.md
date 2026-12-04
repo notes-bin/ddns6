@@ -17,7 +17,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 38 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 39 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -56,6 +56,7 @@
 | `ovh` | `--application-key` `--application-secret` `--consumer-key` | `application_key` `application_secret` `consumer_key` | 支持 | OVH - 需 --application-key、--application-secret、--consumer-key |
 | `porkbun` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | Porkbun DNS API - 需 --api-key 和 --api-secret |
 | `scaleway` | `--token` | `token` | 支持 | Scaleway Domain DNS - 需 --token |
+| `simply` | `--account` `--api-key` | `account` `api_key` | 支持 | Simply.com - 需 --account --api-key |
 | `tencent` | `--secret-id` `--secret-key` | `secret_id` `secret_key` | 支持 | Tencent Cloud DNS (DNSPod API v3) - 需 --secret-id 和 --secret-key |
 | `vercel` | `--token` | `token` | 支持 | Vercel - 需 --token |
 | `vultr` | `--api-key` | `api_key` | 支持 | Vultr - 需 --api-key |
