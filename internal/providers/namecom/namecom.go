@@ -190,7 +190,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			return nil, fmt.Errorf("failed to decode namecom records: %w", err)
 		}
 		for _, r := range resp.Records {
-			if recordType != "" && r.Type != recordType {
+			if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 				continue
 			}
 			name := domain
@@ -207,11 +207,11 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			})
 		}
 		if resp.NextPage <= page {
-			break
+			return result, nil
 		}
 		page = resp.NextPage
 	}
-	return result, nil
+	return nil, fmt.Errorf("namecom: pagination exceeded maxPages=%d for %s", maxPages, domain)
 }
 
 // resolve 解析域名与相对主机名（apex 为空串）。zoneHint 非空时直接信任；为空则探测域名。
