@@ -105,7 +105,9 @@ ddns6/
 
 ### 1. 实现 Provider
 
-在 `internal/providers/<name>/` 实现 `DNSProvider`。`GetRecords(ctx, root, type)` 应返回该 zone 下该类型的**全部**记录（编排层按子域名过滤）。zone 探测优先用 `domainutil.ZoneCandidates`；路径段使用 `url.PathEscape`；出站客户端优先 `httputil.NewHTTPClient`。
+在 `internal/providers/<name>/` 实现 `DNSProvider`，并写清包注释（认证方式、zone/apex 约定、特殊更新语义）。
+
+`GetRecords(ctx, root, type)` 应返回该 zone 下该类型的**全部**记录（编排层按子域名过滤；列表 API 须处理分页）。zone 探测优先用 `domainutil.ZoneCandidates`（从长到短），缓存命中不得跳过更长候选；鉴权类错误应透传而非统一成 not found。路径段使用 `url.PathEscape`；出站客户端优先 `httputil.NewHTTPClient`。
 
 ### 2. 注册工厂
 
@@ -117,7 +119,7 @@ ddns6/
 
 ### 4. 文档与部署
 
-更新 `docs/providers.md`、`docker-compose.yml`、`.env.example`；CLI kebab-case ↔ 配置 snake_case。
+更新 `docs/providers.md`（对照表 + 配置示例）、`README.md` 中的运营商数量、`docker-compose.yml`、`.env.example`；CLI kebab-case ↔ 配置 snake_case。
 
 ### 5. 验证
 
