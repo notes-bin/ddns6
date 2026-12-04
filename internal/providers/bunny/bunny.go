@@ -1,6 +1,10 @@
 // Package bunny 实现 Bunny.net DNS 的 ddns.DNSProvider。
 //
-// 使用 AccessKey 头调用 REST API；zone 按 ZoneCandidates 匹配 Domain。
+// 认证使用 HTTP 头 AccessKey；API 基址为 https://api.bunny.net。
+//
+// 记录类型在 API 中为数字枚举（AAAA=1）。zone 按 ZoneCandidates 从长到短匹配账户 Domain，避免短后缀缓存抢先命中。
+//
+// 相对主机名 apex 使用空字符串；读路径同时兼容 Name 为 "@"。
 //
 // 构造：NewClient(apiKey, opts…)。
 package bunny
@@ -25,9 +29,10 @@ import (
 // 编译期断言：Client 实现 ddns.DNSProvider。
 var _ ddns.DNSProvider = (*Client)(nil)
 
+// defaultBaseURL 为 Bunny.net 公共 API 基址。
 const defaultBaseURL = "https://api.bunny.net"
 
-// Bunny DNS 记录类型枚举（API 使用数字）。
+// Bunny DNS 记录类型枚举（API 使用数字；本包主要使用 AAAA）。
 const (
 	recordTypeA     = 0
 	recordTypeAAAA  = 1
@@ -196,7 +201,8 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// GetRecords 查询 DNS 记录（GET /dnszone/{id}，按类型过滤；Name 拼完整 FQDN）。
+// GetRecords 查询 DNS 记录（GET /dnszone/{id}，按类型过滤）。
+// Name 拼为完整 FQDN 并回填 Zone；apex 的空串与 "@" 均视为根记录。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zoneID, zoneName, err := c.findZone(ctx, fulldomain)
 	if err != nil {
