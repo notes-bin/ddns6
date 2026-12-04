@@ -1,14 +1,15 @@
 // Package ovh 实现 OVH（含 Kimsufi / SoYouStart）DNS 的 ddns.DNSProvider。
 //
-// 认证：Application Key / Application Secret / Consumer Key，
-// 每次请求携带 X-Ovh-Application、X-Ovh-Consumer、X-Ovh-Timestamp、X-Ovh-Signature，
-// 签名为 "$1$" + SHA1_hex(AS+"+"+CK+"+"+method+"+"+fullURL+"+"+body+"+"+timestamp)。
-// 时间戳以 GET /auth/time 的服务器时间为准（首次请求时校准一次偏移量）。
+// 认证使用 Application Key、Application Secret 与 Consumer Key；
+// 请求头含 X-Ovh-Application / Consumer / Timestamp / Signature。
 //
-// DNS：/domain/zone/{zone}/record 的 GET / POST / PUT / DELETE；
-// 每次写操作成功后调用 POST /domain/zone/{zone}/refresh 使变更生效。
+// 签名格式为 "$1$" + SHA1_hex(AS+"+"+CK+"+"+method+"+"+URL+"+"+body+"+"+timestamp)；
+// 时间戳以 GET /auth/time 校准（首次请求缓存偏移）。
 //
-// 端点：默认 ovh-eu（https://eu.api.ovh.com/1.0），可用 ResolveEndpoint 解析端点名或原始 https URL。
+// 记录 API 为 /domain/zone/{zone}/record（GET/POST/PUT/DELETE）；
+// 每次写成功后 POST /domain/zone/{zone}/refresh。
+//
+// 默认端点 ovh-eu；可用 --endpoint 或 WithBaseURL 指定 ovh-us/ovh-ca 等。
 //
 // 构造：NewClient(applicationKey, applicationSecret, consumerKey, opts…)。
 package ovh
