@@ -17,7 +17,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 34 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 35 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -27,6 +27,7 @@
 | `baiducloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | Baidu Cloud DNS - 需 --access-key 和 --secret-key |
 | `bunny` | `--api-key` | `api_key` | 支持 | Bunny.net DNS - 需 --api-key |
 | `cloudflare` | `--api-token` | `api_token` | 支持 | Cloudflare DNS - 需 --api-token |
+| `cloudns` | `--auth-password` | `auth_password` | 支持 | ClouDNS - 需 --auth-id 或 --sub-auth-id，以及 --auth-password |
 | `desec` | `--token` | `token` | 支持 | deSEC.io DNS - 需 --token |
 | `digitalocean` | `--token` | `token` | 支持 | DigitalOcean DNS API - 需 --token |
 | `dnsexit` | `--api-key` | `api_key` | 受限 | DNSExit - 需 --api-key |
