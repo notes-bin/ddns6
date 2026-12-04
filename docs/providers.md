@@ -17,11 +17,12 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 41 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 42 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
 | `alicloud` | `--access-key-id` `--access-key-secret` | `access_key_id` `access_key_secret` | 支持 | Alibaba Cloud DNS - 需 --access-key-id 和 --access-key-secret |
+| `arvan` | `--api-token` | `api_token` | 支持 | ArvanCloud - 需 --api-token |
 | `aws` | `--access-key-id` `--secret-access-key` | `access_key_id` `secret_access_key` | 支持 | AWS Route 53 - 需 --access-key-id 和 --secret-access-key |
 | `azure` | `--subscription-id` `--tenant-id` `--client-id` `--client-secret` | `subscription_id` `tenant_id` `client_id` `client_secret` | 支持 | Azure DNS - 需 --subscription-id、--tenant-id、--client-id、--client-secret |
 | `baiducloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | Baidu Cloud DNS - 需 --access-key 和 --secret-key |

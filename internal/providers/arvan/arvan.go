@@ -1,0 +1,287 @@
+// Package arvan 实现 ArvanCloud CDN DNS 的 ddns.DNSProvider。
+//
+// 认证：Authorization 头携带 API Token；token 不含授权方案前缀（如 "Apikey "）时自动补 "Apikey "。
+//
+// DNS：/cdn/4.0/domains/{domain}/dns-records 的列表（分页）/ 创建 / 更新 / 删除。
+// Arvan 以小写返回记录类型（aaaa），本包统一转换为大写以便与编排层比较。
+// AAAA 记录值位于 value.ip，TTL 会向上取整到 Arvan 允许的取值。
+//
+// 构造：NewClient(token, opts…)。
+package arvan
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/notes-bin/ddns6/internal/ddns"
+	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/internal/providerkit"
+	"github.com/notes-bin/ddns6/pkg/domainutil"
+)
+
+// 编译期断言：Client 实现 ddns.DNSProvider。
+var _ ddns.DNSProvider = (*Client)(nil)
+
+// defaultBaseURL 为 ArvanCloud CDN 域名 API 基址。
+const defaultBaseURL = "https://napi.arvancloud.ir/cdn/4.0/domains"
+
+// allowedTTLs 为 Arvan 接受的 TTL 取值（秒）。
+var allowedTTLs = []int{120, 180, 300, 600, 900, 1800, 3600, 7200, 18000, 43200, 86400, 172800, 432000}
+
+// Client ArvanCloud DNS API 客户端。
+type Client struct {
+	authorization string // 已规范化的 Authorization 头值
+	baseURL       string
+	httpClient    *http.Client
+}
+
+// Option 客户端配置选项。
+type Option func(*Client)
+
+// NewClient 创建 ArvanCloud DNS 客户端。
+// token 可带或不带 "Apikey " 前缀。默认使用 httputil.NewHTTPClient（超时 + 同主机重定向限制）。
+func NewClient(token string, opts ...Option) *Client {
+	c := &Client{
+		authorization: normalizeAuthorization(token),
+		baseURL:       defaultBaseURL,
+		httpClient:    httputil.NewHTTPClient(15 * time.Second),
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// WithBaseURL 设置自定义 API 地址（测试用）。
+func WithBaseURL(baseURL string) Option {
+	return func(c *Client) {
+		c.baseURL = strings.TrimSuffix(baseURL, "/")
+	}
+}
+
+// WithHTTPClient 设置自定义 HTTP 客户端。
+func WithHTTPClient(httpClient *http.Client) Option {
+	return func(c *Client) {
+		c.httpClient = httpClient
+	}
+}
+
+// normalizeAuthorization 去除首尾空白与引号；不含空白（即无授权方案前缀）时补 "Apikey "。
+func normalizeAuthorization(token string) string {
+	token = strings.Trim(strings.TrimSpace(token), `"`)
+	if token == "" || strings.ContainsFunc(token, unicode.IsSpace) {
+		return token
+	}
+	return "Apikey " + token
+}
+
+// recordValue 为 Arvan 记录的 value 对象（AAAA 使用 ip 字段）。
+type recordValue struct {
+	IP string `json:"ip,omitempty"`
+}
+
+// dnsRecord 为 dns-records 列表项。
+type dnsRecord struct {
+	ID    string          `json:"id"`
+	Type  string          `json:"type"`
+	Name  string          `json:"name"`
+	Value json.RawMessage `json:"value"`
+	TTL   int             `json:"ttl"`
+}
+
+// recordBody 为创建/更新记录的请求体。
+type recordBody struct {
+	Type  string      `json:"type"`
+	Name  string      `json:"name"`
+	Value recordValue `json:"value"`
+	TTL   int         `json:"ttl"`
+}
+
+// pageMeta 为分页信息。
+type pageMeta struct {
+	CurrentPage int `json:"current_page"`
+	LastPage    int `json:"last_page"`
+}
+
+// recordsPage 为 dns-records 列表响应；分页信息可能在顶层或 meta 下。
+type recordsPage struct {
+	Data []dnsRecord `json:"data"`
+	pageMeta
+	Meta pageMeta `json:"meta"`
+}
+
+// hasMore 判断在当前页之后是否还有下一页。
+func (p recordsPage) hasMore(page int) bool {
+	last := max(p.LastPage, p.Meta.LastPage)
+	return last > page
+}
+
+// AddRecord 添加 DNS 记录；apex 的 name 为 "@"。
+func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
+	domain, sub := domainutil.SplitDomain(record.Name, record.Zone)
+	body, err := marshalRecord(record, sub)
+	if err != nil {
+		return err
+	}
+
+	slog.Debug("adding Arvan DNS record", "module", "arvan", "domain", domain, "subdomain", sub, "type", record.Type)
+	if _, err := c.doRequest(ctx, http.MethodPost, recordsPath(domain), nil, body); err != nil {
+		return err
+	}
+	slog.Info("Arvan DNS record added successfully", "module", "arvan", "domain", domain, "subdomain", sub, "type", record.Type, "ipv6", record.Value)
+	return nil
+}
+
+// ModifyRecord 修改 DNS 记录（PUT 完整记录体）。
+func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
+	domain, sub := domainutil.SplitDomain(record.Name, record.Zone)
+	body, err := marshalRecord(record, sub)
+	if err != nil {
+		return err
+	}
+
+	slog.Debug("modifying Arvan DNS record", "module", "arvan", "domain", domain, "record_id", record.ID)
+	if _, err := c.doRequest(ctx, http.MethodPut, recordPath(domain, record.ID), nil, body); err != nil {
+		return err
+	}
+	slog.Info("Arvan DNS record modified successfully", "module", "arvan", "domain", domain, "record_id", record.ID, "ipv6", record.Value)
+	return nil
+}
+
+// DeleteRecord 删除 DNS 记录。
+func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	domain, _ := domainutil.SplitDomain(record.Name, record.Zone)
+
+	slog.Debug("deleting Arvan DNS record", "module", "arvan", "domain", domain, "record_id", record.ID)
+	if _, err := c.doRequest(ctx, http.MethodDelete, recordPath(domain, record.ID), nil, nil); err != nil {
+		return err
+	}
+	slog.Info("Arvan DNS record deleted successfully", "module", "arvan", "domain", domain, "record_id", record.ID)
+	return nil
+}
+
+// GetRecords 查询 domain 下指定类型的记录（自动翻页）；空 recordType 返回全部类型。
+// fulldomain 已是配置根域，整段作为 Arvan 域名，不经 SplitDomain 取末两段。
+func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
+	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
+	slog.Debug("querying Arvan DNS records", "module", "arvan", "domain", domain, "type", recordType)
+
+	items, err := providerkit.CollectPages(ctx, func(ctx context.Context, page int) ([]dnsRecord, bool, error) {
+		query := url.Values{"page": {fmt.Sprint(page)}}
+		if recordType != "" {
+			query.Set("type", strings.ToLower(recordType))
+		}
+		respBody, err := c.doRequest(ctx, http.MethodGet, recordsPath(domain), query, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		var result recordsPage
+		if err := json.Unmarshal(respBody, &result); err != nil {
+			return nil, false, fmt.Errorf("failed to decode response: %w", err)
+		}
+		return result.Data, result.hasMore(page), nil
+	}, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]ddns.RecordInfo, 0, len(items))
+	for _, r := range items {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+			continue
+		}
+		var val recordValue
+		if len(r.Value) > 0 {
+			// value 结构因记录类型而异；解析失败时按空值处理，不影响其它记录
+			_ = json.Unmarshal(r.Value, &val)
+		}
+		name := domain
+		if r.Name != "@" && r.Name != "" {
+			name = r.Name + "." + domain
+		}
+		result = append(result, ddns.RecordInfo{
+			ID:    r.ID,
+			Name:  name,
+			Zone:  domain,
+			Type:  strings.ToUpper(r.Type),
+			Value: val.IP,
+			TTL:   r.TTL,
+		})
+	}
+	return result, nil
+}
+
+// marshalRecord 构造创建/更新请求体；sub 为 "@" 时 name 保持 "@"。
+func marshalRecord(record ddns.RecordInfo, sub string) ([]byte, error) {
+	body, err := json.Marshal(recordBody{
+		Type:  record.Type,
+		Name:  sub,
+		Value: recordValue{IP: record.Value},
+		TTL:   normalizeTTL(record.TTL),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal record: %w", err)
+	}
+	return body, nil
+}
+
+// normalizeTTL 将 TTL 向上取整到 Arvan 允许的取值；超过最大值时取最大值。
+func normalizeTTL(ttl int) int {
+	ttl = ddns.RecordTTL(ttl)
+	for _, v := range allowedTTLs {
+		if ttl <= v {
+			return v
+		}
+	}
+	return allowedTTLs[len(allowedTTLs)-1]
+}
+
+// recordsPath 返回域名 dns-records 集合路径（相对 baseURL）。
+func recordsPath(domain string) string {
+	return "/" + url.PathEscape(domain) + "/dns-records"
+}
+
+// recordPath 返回单条记录路径（相对 baseURL）。
+func recordPath(domain, id string) string {
+	return recordsPath(domain) + "/" + url.PathEscape(id)
+}
+
+// doRequest 执行带 Authorization 的 JSON 请求，检查 2xx 并返回响应体。
+func (c *Client) doRequest(ctx context.Context, method, path string, query url.Values, body []byte) ([]byte, error) {
+	reqURL := c.baseURL + path
+	if len(query) > 0 {
+		reqURL += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Authorization", c.authorization)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("arvan api request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := httputil.ReadBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("arvan api error: status %d, body: %s", resp.StatusCode, string(respBody))
+	}
+	return respBody, nil
+}

@@ -5,6 +5,7 @@ package all
 
 import (
 	_ "github.com/notes-bin/ddns6/internal/providers/alicloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/arvan"
 	_ "github.com/notes-bin/ddns6/internal/providers/aws"
 	_ "github.com/notes-bin/ddns6/internal/providers/azure"
 	_ "github.com/notes-bin/ddns6/internal/providers/baiducloud"
