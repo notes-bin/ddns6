@@ -2,9 +2,11 @@ package scaleway
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -278,5 +280,97 @@ func TestDNSZone_zoneName(t *testing.T) {
 				t.Errorf("zoneName() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestListRecords_TotalCountZero 回归：TotalCount=0 且首页满页时应继续拉第二页。
+func TestListRecords_TotalCountZero(t *testing.T) {
+	page1 := make([]dnsRecord, pageSize)
+	for i := range page1 {
+		page1[i] = dnsRecord{ID: fmt.Sprintf("p1-%d", i), Type: "AAAA", Name: "www", Data: "2001:db8::1", TTL: 300}
+	}
+	page2 := []dnsRecord{
+		{ID: "p2-0", Type: "AAAA", Name: "api", Data: "2001:db8::2", TTL: 300},
+	}
+
+	var pages []int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pages = append(pages, page)
+		switch page {
+		case 1:
+			json.NewEncoder(w).Encode(map[string]any{
+				"records":     page1,
+				"total_count": 0,
+			})
+		case 2:
+			json.NewEncoder(w).Encode(map[string]any{
+				"records":     page2,
+				"total_count": 0,
+			})
+		default:
+			t.Fatalf("unexpected page %d", page)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL))
+	got, err := client.listRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("listRecords: %v", err)
+	}
+	if len(got) != pageSize+1 {
+		t.Fatalf("expected %d records, got %d", pageSize+1, len(got))
+	}
+	if len(pages) != 2 || pages[0] != 1 || pages[1] != 2 {
+		t.Fatalf("expected pages [1 2], got %v", pages)
+	}
+	if got[pageSize].ID != "p2-0" {
+		t.Errorf("unexpected last record: %+v", got[pageSize])
+	}
+}
+
+// TestListDNSZones_TotalCountZero 回归：TotalCount=0 且首页满页时应继续拉第二页。
+func TestListDNSZones_TotalCountZero(t *testing.T) {
+	page1 := make([]dnsZone, pageSize)
+	for i := range page1 {
+		page1[i] = dnsZone{Domain: fmt.Sprintf("z%d.example.com", i), Subdomain: ""}
+	}
+	page2 := []dnsZone{{Domain: "example.com", Subdomain: ""}}
+
+	var pages []int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pages = append(pages, page)
+		switch page {
+		case 1:
+			json.NewEncoder(w).Encode(map[string]any{
+				"dns_zones":   page1,
+				"total_count": 0,
+			})
+		case 2:
+			json.NewEncoder(w).Encode(map[string]any{
+				"dns_zones":   page2,
+				"total_count": 0,
+			})
+		default:
+			t.Fatalf("unexpected page %d", page)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL))
+	zones, err := client.listDNSZones(t.Context())
+	if err != nil {
+		t.Fatalf("listDNSZones: %v", err)
+	}
+	if len(zones) != pageSize+1 {
+		t.Fatalf("expected %d zones, got %d", pageSize+1, len(zones))
+	}
+	if _, ok := zones["example.com"]; !ok {
+		t.Fatal("missing zone from second page")
+	}
+	if len(pages) != 2 {
+		t.Fatalf("expected 2 pages, got %v", pages)
 	}
 }

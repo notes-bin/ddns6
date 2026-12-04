@@ -37,6 +37,12 @@ var _ ddns.DNSProvider = (*Client)(nil)
 // defaultBaseURL 为 Scaleway Domain DNS API v2beta1 基址。
 const defaultBaseURL = "https://api.scaleway.com/domain/v2beta1"
 
+// 分页常量：pageSize 与 API 请求一致；maxPages 防止异常响应导致无限循环。
+const (
+	pageSize = 100
+	maxPages = 1000
+)
+
 // Client Scaleway Domain DNS API 客户端。
 type Client struct {
 	token      string
@@ -280,10 +286,13 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 }
 
 // listRecords 分页拉取 zone 下指定类型的全部记录。
+// TotalCount 仅在 >0 时用于判断是否收齐；为 0 时改以空页或不满页结束。
 func (c *Client) listRecords(ctx context.Context, zone, recordType string) ([]dnsRecord, error) {
-	const pageSize = 100
 	var all []dnsRecord
 	for page := 1; ; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("scaleway records pagination exceeded %d pages for zone %s", maxPages, zone)
+		}
 		path := fmt.Sprintf("/dns-zones/%s/records?type=%s&page=%d&page_size=%d",
 			url.PathEscape(zone), url.QueryEscape(recordType), page, pageSize)
 		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
@@ -298,7 +307,10 @@ func (c *Client) listRecords(ctx context.Context, zone, recordType string) ([]dn
 			return nil, fmt.Errorf("failed to decode scaleway records: %w", err)
 		}
 		all = append(all, resp.Records...)
-		if len(resp.Records) == 0 || len(all) >= resp.TotalCount || len(resp.Records) < pageSize {
+		if len(resp.Records) == 0 || len(resp.Records) < pageSize {
+			break
+		}
+		if resp.TotalCount > 0 && len(all) >= resp.TotalCount {
 			break
 		}
 	}
@@ -353,10 +365,13 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 }
 
 // listDNSZones 分页拉取账户下全部 DNS zone，返回 zone FQDN 集合。
+// TotalCount 仅在 >0 时用于判断是否收齐；为 0 时改以空页或不满页结束。
 func (c *Client) listDNSZones(ctx context.Context) (map[string]struct{}, error) {
-	const pageSize = 100
 	zones := make(map[string]struct{})
 	for page := 1; ; page++ {
+		if page > maxPages {
+			return nil, fmt.Errorf("scaleway dns-zones pagination exceeded %d pages", maxPages)
+		}
 		path := fmt.Sprintf("/dns-zones?page=%d&page_size=%d", page, pageSize)
 		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
 		if err != nil {
@@ -372,7 +387,10 @@ func (c *Client) listDNSZones(ctx context.Context) (map[string]struct{}, error) 
 		for _, z := range list.DNSZones {
 			zones[z.zoneName()] = struct{}{}
 		}
-		if len(list.DNSZones) == 0 || len(zones) >= list.TotalCount || len(list.DNSZones) < pageSize {
+		if len(list.DNSZones) == 0 || len(list.DNSZones) < pageSize {
+			break
+		}
+		if list.TotalCount > 0 && len(zones) >= list.TotalCount {
 			break
 		}
 	}
