@@ -1,10 +1,11 @@
 // Package dreamhost 实现 DreamHost DNS 的 ddns.DNSProvider。
 //
-// 使用 DreamHost API（https://api.dreamhost.com/），以 key 查询参数认证，
-// 通过 cmd=dns-list_records / dns-add_record / dns-remove_record 管理记录，响应格式为 JSON。
+// 使用 https://api.dreamhost.com/，以 query 参数 key 认证；
+// 命令为 dns-list_records / dns-add_record / dns-remove_record（format=json）。
 //
-// DreamHost 无记录 ID、无 TTL 字段：记录以 (name, type, value) 唯一标识，
-// 因此 RecordInfo.ID 编码为 "name|value"，ModifyRecord 先 add 新值再 remove 旧值。
+// 无记录 ID、无 TTL：以 (name, type, value) 唯一标识；
+// RecordInfo.ID 编码为 "name|value"。
+// ModifyRecord 先 add 新值再 remove 旧值，降低中断窗口丢记录风险。
 //
 // 构造：NewClient(apiKey, opts…)。
 package dreamhost
