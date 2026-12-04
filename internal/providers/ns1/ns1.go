@@ -3,7 +3,7 @@
 // 认证使用请求头 X-NSONE-Key。
 //
 // 记录以 RRset（zone + 主机名 + 类型）管理，无独立记录 ID：
-// PUT 创建、POST 整体替换 answers、DELETE 删除整个 RRset。
+// PUT 创建、Modify/Delete 对 answers 做读改写后 POST、仅当 answers 清空时 DELETE 整个 RRset。
 // GetRecords 将每个 answer 展开为一条 RecordInfo，ID 编码为 "主机名|值"。
 //
 // zone 经 GET /zones/{zone} 按 ZoneCandidates 探测。
@@ -21,7 +21,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
@@ -40,6 +42,7 @@ type Client struct {
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
+	mu         sync.Mutex // 串行化写路径读改写，避免并发覆盖兄弟 answer
 }
 
 // Option 客户端配置选项。
@@ -110,6 +113,8 @@ func isNotFound(err error) bool {
 
 // AddRecord 创建 RRset（PUT）。RRset 已存在时 NS1 会返回错误。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	zone, fqdn, err := c.resolve(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
@@ -123,15 +128,24 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 用单个 answer 整体替换 RRset（POST）。
+// ModifyRecord 读改写 RRset：将匹配 ValueFromID() 的 answer 替换为新值并保留兄弟 answer；
+// 无匹配时，空集用单条新值，否则追加新值。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	zone, fqdn, err := c.resolve(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
 	}
-	payload := buildPayload(zone, fqdn, record.Type, record.TTL, []map[string]any{answerOf(record.Value)})
+	path := rrsetPath(zone, fqdn, record.Type)
+	rr, err := c.getRRSet(ctx, path)
+	if err != nil {
+		return err
+	}
+	answers := replaceAnswers(rr.Answers, record.ValueFromID(), record.Value)
+	payload := buildPayload(zone, fqdn, record.Type, record.TTL, answers)
 	slog.Debug("modifying NS1 record", "module", "ns1", "zone", zone, "domain", fqdn, "type", record.Type)
-	if _, err := c.doRequest(ctx, http.MethodPost, rrsetPath(zone, fqdn, record.Type), payload); err != nil {
+	if _, err := c.doRequest(ctx, http.MethodPost, path, payload); err != nil {
 		return err
 	}
 	slog.Info("NS1 record modified", "module", "ns1", "domain", fqdn, "type", record.Type, "ipv6", record.Value)
@@ -141,6 +155,8 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 // DeleteRecord 从 RRset 中移除旧值（取自 ID 或 Value）；移除后为空则删除整个 RRset，
 // 否则回写剩余 answers。RRset 不存在视为已删除。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	zone, fqdn, err := c.resolve(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
@@ -168,9 +184,8 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// remainingAnswers 读取 RRset 并返回去掉 oldValue 后剩余的 answers；
-// RRset 不存在或 oldValue 为空时返回空 answers（由调用方删除整个 RRset）。
-func (c *Client) remainingAnswers(ctx context.Context, path, oldValue string) (rrsetData, error) {
+// getRRSet 读取 RRset；不存在时返回空 answers。
+func (c *Client) getRRSet(ctx context.Context, path string) (rrsetData, error) {
 	var rr rrsetData
 	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -181,6 +196,16 @@ func (c *Client) remainingAnswers(ctx context.Context, path, oldValue string) (r
 	}
 	if err := json.Unmarshal(body, &rr); err != nil {
 		return rr, fmt.Errorf("failed to decode ns1 rrset: %w", err)
+	}
+	return rr, nil
+}
+
+// remainingAnswers 读取 RRset 并返回去掉 oldValue 后剩余的 answers；
+// RRset 不存在或 oldValue 为空时返回空 answers（由调用方删除整个 RRset）。
+func (c *Client) remainingAnswers(ctx context.Context, path, oldValue string) (rrsetData, error) {
+	rr, err := c.getRRSet(ctx, path)
+	if err != nil {
+		return rr, err
 	}
 	if oldValue == "" {
 		rr.Answers = nil
@@ -194,6 +219,39 @@ func (c *Client) remainingAnswers(ctx context.Context, path, oldValue string) (r
 	}
 	rr.Answers = kept
 	return rr, nil
+}
+
+// replaceAnswers 将匹配 oldValue 的 answer 替换为 newValue（保留 meta 等字段与兄弟项）；
+// 无匹配时：空集返回单条新值，否则追加新值。已含 newValue 时不重复追加。
+func replaceAnswers(answers []map[string]any, oldValue, newValue string) []map[string]any {
+	if oldValue != "" {
+		out := make([]map[string]any, 0, len(answers)+1)
+		replaced := false
+		for _, a := range answers {
+			if !replaced && answerHasValue(a, oldValue) {
+				a["answer"] = []string{newValue}
+				out = append(out, a)
+				replaced = true
+				continue
+			}
+			if answerHasValue(a, newValue) {
+				continue
+			}
+			out = append(out, a)
+		}
+		if replaced {
+			return out
+		}
+	}
+	if len(answers) == 0 {
+		return []map[string]any{answerOf(newValue)}
+	}
+	for _, a := range answers {
+		if answerHasValue(a, newValue) {
+			return answers
+		}
+	}
+	return append(slices.Clone(answers), answerOf(newValue))
 }
 
 // GetRecords 查询 fulldomain 所在 zone 下指定类型的记录（每个 answer 一条）；空 recordType 返回全部类型。

@@ -71,7 +71,7 @@ func TestClient_GetRecords(t *testing.T) {
 
 // TestClient_GetRecords_Errors 验证 zone 不存在与鉴权失败的错误路径。
 func TestClient_GetRecords_Errors(t *testing.T) {
-	t.Run("zone_not_found", func(t *testing.T) {
+	t.Run("zone not found", func(t *testing.T) {
 		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			http.NotFound(w, r)
 		})
@@ -136,15 +136,21 @@ func TestClient_AddRecord(t *testing.T) {
 	}
 }
 
-// TestClient_ModifyRecord 验证 POST 整体替换 answers。
+// TestClient_ModifyRecord 验证 GET 后替换匹配 answer，并保留兄弟 answer。
 func TestClient_ModifyRecord(t *testing.T) {
+	const path = "/v1/zones/example.com/www.example.com/AAAA"
+	var methods []string
+	var postBody string
 	server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/zones/example.com/www.example.com/AAAA" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		methods = append(methods, r.Method)
+		if r.URL.Path != path {
+			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		if !strings.Contains(string(body), `"answer":["2001:db8::2"]`) {
-			t.Errorf("unexpected body: %s", body)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"ttl":300,"answers":[{"answer":["2001:db8::1"]},{"answer":["2001:db8::9"]}]}`))
+			return
 		}
+		postBody = string(body)
 		_, _ = w.Write([]byte(`{}`))
 	})
 	defer server.Close()
@@ -154,6 +160,90 @@ func TestClient_ModifyRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if strings.Join(methods, ",") != "GET,POST" {
+		t.Errorf("unexpected methods: %v", methods)
+	}
+	if !strings.Contains(postBody, "2001:db8::2") || !strings.Contains(postBody, "2001:db8::9") || strings.Contains(postBody, "2001:db8::1") {
+		t.Errorf("unexpected body (must replace target, keep sibling): %s", postBody)
+	}
+}
+
+// TestClient_ModifyRecord_MultiAnswer 验证无匹配时的空集单值与追加保留行为。
+func TestClient_ModifyRecord_MultiAnswer(t *testing.T) {
+	const path = "/v1/zones/example.com/www.example.com/AAAA"
+	record := ddns.RecordInfo{
+		ID: "www.example.com|2001:db8::missing", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2", TTL: 300,
+	}
+
+	t.Run("empty answers posts single", func(t *testing.T) {
+		var methods []string
+		var postBody string
+		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+			methods = append(methods, r.Method)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"ttl":300,"answers":[]}`))
+				return
+			}
+			postBody = string(body)
+			_, _ = w.Write([]byte(`{}`))
+		})
+		defer server.Close()
+		if err := newClient(server).ModifyRecord(t.Context(), record); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Join(methods, ",") != "GET,POST" {
+			t.Errorf("unexpected methods: %v", methods)
+		}
+		var got struct {
+			Answers []struct {
+				Answer []string `json:"answer"`
+			} `json:"answers"`
+		}
+		if err := json.Unmarshal([]byte(postBody), &got); err != nil {
+			t.Fatalf("unmarshal body: %v", err)
+		}
+		if len(got.Answers) != 1 || len(got.Answers[0].Answer) != 1 || got.Answers[0].Answer[0] != "2001:db8::2" {
+			t.Errorf("expected single new answer, got %s", postBody)
+		}
+	})
+
+	t.Run("no match appends keeps others", func(t *testing.T) {
+		var methods []string
+		var postBody string
+		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+			methods = append(methods, r.Method)
+			if r.URL.Path != path {
+				t.Errorf("unexpected path: %s", r.URL.Path)
+			}
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"ttl":300,"answers":[{"answer":["2001:db8::9"]}]}`))
+				return
+			}
+			postBody = string(body)
+			_, _ = w.Write([]byte(`{}`))
+		})
+		defer server.Close()
+		if err := newClient(server).ModifyRecord(t.Context(), record); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Join(methods, ",") != "GET,POST" {
+			t.Errorf("unexpected methods: %v", methods)
+		}
+		if !strings.Contains(postBody, "2001:db8::9") || !strings.Contains(postBody, "2001:db8::2") {
+			t.Errorf("expected append while keeping sibling: %s", postBody)
+		}
+		var got struct {
+			Answers []struct {
+				Answer []string `json:"answer"`
+			} `json:"answers"`
+		}
+		if err := json.Unmarshal([]byte(postBody), &got); err != nil {
+			t.Fatalf("unmarshal body: %v", err)
+		}
+		if len(got.Answers) != 2 {
+			t.Errorf("expected 2 answers, got %s", postBody)
+		}
+	})
 }
 
 // TestClient_DeleteRecord 验证单 answer 时删除整个 RRset，多 answer 时仅移除目标值。
@@ -163,7 +253,7 @@ func TestClient_DeleteRecord(t *testing.T) {
 		ID: "www.example.com|2001:DB8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA",
 	}
 
-	t.Run("single_answer_deletes_rrset", func(t *testing.T) {
+	t.Run("single answer deletes rrset", func(t *testing.T) {
 		var methods []string
 		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			methods = append(methods, r.Method)
@@ -185,7 +275,7 @@ func TestClient_DeleteRecord(t *testing.T) {
 		}
 	})
 
-	t.Run("multi_answer_keeps_others", func(t *testing.T) {
+	t.Run("multi answer keeps others", func(t *testing.T) {
 		var methods []string
 		var postBody string
 		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
@@ -209,7 +299,7 @@ func TestClient_DeleteRecord(t *testing.T) {
 		}
 	})
 
-	t.Run("missing_rrset_is_ok", func(t *testing.T) {
+	t.Run("missing rrset is ok", func(t *testing.T) {
 		server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			http.NotFound(w, r)
 		})
