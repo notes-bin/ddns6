@@ -12,6 +12,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/bunny"
 	_ "github.com/notes-bin/ddns6/internal/providers/cloudflare"
 	_ "github.com/notes-bin/ddns6/internal/providers/cloudns"
+	_ "github.com/notes-bin/ddns6/internal/providers/conoha"
 	_ "github.com/notes-bin/ddns6/internal/providers/desec"
 	_ "github.com/notes-bin/ddns6/internal/providers/digitalocean"
 	_ "github.com/notes-bin/ddns6/internal/providers/dnsexit"
