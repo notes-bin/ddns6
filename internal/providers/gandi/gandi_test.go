@@ -202,12 +202,12 @@ func TestClient(t *testing.T) {
 		{
 			name: "ZoneProbe_Candidates",
 			handler: func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case r.URL.Path == "/domains/www.example.com":
+				switch r.URL.Path {
+				case "/domains/www.example.com":
 					http.NotFound(w, r)
-				case r.URL.Path == "/domains/example.com":
+				case "/domains/example.com":
 					w.WriteHeader(http.StatusOK)
-				case r.URL.Path == "/domains/example.com/records":
+				case "/domains/example.com/records":
 					json.NewEncoder(w).Encode([]rrset{{
 						Name: "www", Type: "AAAA", TTL: 600,
 						Values: []string{"2001:db8::3"},
