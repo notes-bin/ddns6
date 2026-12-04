@@ -196,35 +196,44 @@ func (c *Client) resolveRRName(ctx context.Context, name, zoneHint string) (zone
 }
 
 // findZone 查找 fulldomain 对应的 Gandi domain（zone）与相对记录名。
-// 按 domainutil.ZoneCandidates 从长到短探测 GET /domains/{candidate}。
+// 优先校验 zoneHint；再按 ZoneCandidates 从长到短探测。
+// 仅 404 继续下一候选；401/403/5xx 立即返回，避免鉴权失败被报成 not found。
 func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zone, rrName string, err error) {
-	root, sub := domainutil.SplitDomain(fulldomain, zoneHint)
-	if root == "" {
-		root = strings.ToLower(strings.TrimSuffix(fulldomain, "."))
-		sub = "@"
-	}
-	root = strings.ToLower(root)
-
-	if _, ok := c.zoneCache.Load(root); ok {
-		return root, sub, nil
-	}
-	if zoneHint != "" {
-		if err := c.lookupDomain(ctx, root); err == nil {
-			c.zoneCache.Store(root, struct{}{})
-			return root, sub, nil
-		}
-	}
-
 	candidate := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
-	for _, z := range domainutil.ZoneCandidates(candidate) {
+
+	try := func(z string) (string, string, bool, error) {
+		z = strings.ToLower(strings.TrimSuffix(z, "."))
+		if z == "" {
+			return "", "", false, nil
+		}
 		if _, ok := c.zoneCache.Load(z); ok {
-			_, sub = domainutil.SplitDomain(fulldomain, z)
+			_, sub := domainutil.SplitDomain(fulldomain, z)
+			return z, sub, true, nil
+		}
+		if err := c.lookupDomain(ctx, z); err != nil {
+			if isNotFound(err) {
+				return "", "", false, nil
+			}
+			return "", "", false, err
+		}
+		c.zoneCache.Store(z, struct{}{})
+		_, sub := domainutil.SplitDomain(fulldomain, z)
+		return z, sub, true, nil
+	}
+
+	if zoneHint != "" {
+		if z, sub, ok, err := try(zoneHint); err != nil {
+			return "", "", err
+		} else if ok {
 			return z, sub, nil
 		}
-		if err := c.lookupDomain(ctx, z); err == nil {
-			c.zoneCache.Store(z, struct{}{})
-			_, sub = domainutil.SplitDomain(fulldomain, z)
-			return z, sub, nil
+	}
+
+	for _, z := range domainutil.ZoneCandidates(candidate) {
+		if found, sub, ok, err := try(z); err != nil {
+			return "", "", err
+		} else if ok {
+			return found, sub, nil
 		}
 	}
 	return "", "", fmt.Errorf("gandi domain not found for %s", fulldomain)

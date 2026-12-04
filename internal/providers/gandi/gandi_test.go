@@ -228,9 +228,24 @@ func TestClient(t *testing.T) {
 			},
 		},
 		{
-			name: "ApiError_DomainNotFound",
+			name: "ApiError_Forbidden",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "forbidden", http.StatusForbidden)
+			},
+			run: func(t *testing.T, c *Client) {
+				_, err := c.GetRecords(t.Context(), "example.com", "AAAA")
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				if !strings.Contains(err.Error(), "403") {
+					t.Errorf("expected 403 auth error, got: %v", err)
+				}
+			},
+		},
+		{
+			name: "ApiError_DomainNotFound",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				http.NotFound(w, r)
 			},
 			run: func(t *testing.T, c *Client) {
 				_, err := c.GetRecords(t.Context(), "example.com", "AAAA")
