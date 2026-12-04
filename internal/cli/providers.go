@@ -43,6 +43,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/linode"
 	"github.com/notes-bin/ddns6/internal/providers/namecheap"
 	"github.com/notes-bin/ddns6/internal/providers/namesilo"
+	"github.com/notes-bin/ddns6/internal/providers/netlify"
 	"github.com/notes-bin/ddns6/internal/providers/noip"
 	"github.com/notes-bin/ddns6/internal/providers/porkbun"
 	"github.com/notes-bin/ddns6/internal/providers/scaleway"
@@ -589,6 +590,20 @@ var providerFactories = []providerFactory{
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return bunny.NewClient(cfg.Auth["api_key"]), nil
+		},
+	},
+	{
+		name: "netlify", short: "Netlify DNS - 需 --token",
+		flags: []providerFlag{
+			{name: "token", usage: "Netlify Personal Access Token (必填)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return netlify.NewClient(getString(cmd, "token"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return netlify.NewClient(cfg.Auth["token"]), nil
 		},
 	},
 }

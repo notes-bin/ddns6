@@ -474,3 +474,16 @@ services:
   #     - --ttl=${TTL:-600}
   #     - --interval=${INTERVAL:-5m}
 
+  # Netlify
+  # ddns6-netlify:
+  #   <<: *ddns6
+  #   command:
+  #     - run
+  #     - netlify
+  #     - --token=${NETLIFY_TOKEN}
+  #     - --domain=${DOMAIN}
+  #     - --subdomain=${SUBDOMAIN:-@}
+  #     - --interface=${INTERFACE:-}
+  #     - --ttl=${TTL:-600}
+  #     - --interval=${INTERVAL:-5m}
+
