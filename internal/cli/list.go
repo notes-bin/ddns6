@@ -40,7 +40,7 @@ func formatProviderList(providers []providerreg.Descriptor) string {
 	fmt.Fprintln(w, "NAME\tRECORDS/CLEAN\tDESCRIPTION")
 	for _, p := range providers {
 		rc := "yes"
-		if p.Capability == providerreg.UpdateOnly {
+		if p.Capability == providerreg.CapabilityUpdateOnly {
 			rc = "no"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Name, rc, p.Short)

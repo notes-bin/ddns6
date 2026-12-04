@@ -134,6 +134,26 @@ func TestFormatProviderFlags_Multiple(t *testing.T) {
 	}
 }
 
+// TestFormatProviderFlags_OptionalMarked 验证可选项排在必填之后且带 (可选) 标记。
+func TestFormatProviderFlags_OptionalMarked(t *testing.T) {
+	flags := []providerreg.Flag{
+		{Name: "optional-token", Usage: "Optional Token", IsOptional: true},
+		{Name: "api-token", Usage: "API Token"},
+	}
+	result := formatProviderFlags(flags)
+	apiIdx := strings.Index(result, "api-token")
+	optIdx := strings.Index(result, "optional-token")
+	if apiIdx < 0 || optIdx < 0 {
+		t.Fatalf("应同时包含必填与可选项, got %q", result)
+	}
+	if apiIdx > optIdx {
+		t.Fatalf("必填应排在可选之前, got %q", result)
+	}
+	if !strings.Contains(result, "(可选)") {
+		t.Fatalf("可选项应标记 (可选), got %q", result)
+	}
+}
+
 // TestFormatSampleFlags_Empty 验证空列表的示例片段为空串。
 func TestFormatSampleFlags_Empty(t *testing.T) {
 
@@ -217,6 +237,18 @@ func TestRequireFlags_EmptyFlags(t *testing.T) {
 	err := requireFlags(cmd, []providerreg.Flag{})
 	if err != nil {
 		t.Errorf("空 flag 列表不应返回错误: %v", err)
+	}
+}
+
+// TestRequireFlags_WhitespaceOnly 验证仅空白的必填 flag 视为缺失。
+func TestRequireFlags_WhitespaceOnly(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().String("api-token", "", "")
+	_ = cmd.Flags().Set("api-token", "   ")
+
+	err := requireFlags(cmd, []providerreg.Flag{{Name: "api-token"}})
+	if err == nil {
+		t.Fatal("仅空白的必填 flag 应返回错误")
 	}
 }
 
@@ -350,7 +382,7 @@ func TestCreateDomainConfigs_Success(t *testing.T) {
 func TestUpdateOnlyProviders(t *testing.T) {
 	var marked []string
 	for _, p := range providerreg.All() {
-		want := p.Capability == providerreg.UpdateOnly
+		want := p.Capability == providerreg.CapabilityUpdateOnly
 		if want {
 			marked = append(marked, p.Name)
 		}

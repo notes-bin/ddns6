@@ -90,13 +90,9 @@ func handleRecords(cmd *cobra.Command, domains []*ddns.Domain, p ddns.DNSProvide
 	return nil
 }
 
-// runRecordsWithConfig 走配置文件模式执行 records；受限运营商直接返回错误。
+// runRecordsWithConfig 走配置文件模式执行 records；UpdateOnly 由 runWithConfig 在创建 Provider 前拦截。
 func runRecordsWithConfig(cmd *cobra.Command) error {
-
-	return runWithConfig(cmd, "records", func(cmd *cobra.Command, cfg *config.Config, domains []*ddns.Domain, p ddns.DNSProvider) error {
-		if isUpdateOnlyProvider(cfg.Provider) {
-			return fmt.Errorf("%s does not support 'records' via api - %s only provides update endpoints, use its web panel to manage records", cfg.Provider, cfg.Provider)
-		}
+	return runWithConfig(cmd, "records", func(cmd *cobra.Command, _ *config.Config, domains []*ddns.Domain, p ddns.DNSProvider) error {
 		return handleRecords(cmd, domains, p)
 	})
 }

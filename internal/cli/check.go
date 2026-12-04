@@ -56,7 +56,7 @@ var checkCmd = &cobra.Command{
 			}
 			fmt.Printf("Provider '%s' is valid\n", provider)
 
-			if desc.Capability == providerreg.UpdateOnly {
+			if desc.Capability == providerreg.CapabilityUpdateOnly {
 				fmt.Printf("\nProvider '%s' does not support connectivity check via GetRecords\n", provider)
 				fmt.Println("(update-only API; use 'ddns6 run' to verify updates, or the provider web panel)")
 				return fmt.Errorf("%s does not support 'check' via api - %s only provides update endpoints", provider, provider)
@@ -68,7 +68,7 @@ var checkCmd = &cobra.Command{
 				v := getString(cmd, f.Name)
 				if v == "" {
 					fmt.Printf("--%s is missing\n", f.Name)
-					if !f.Optional {
+					if !f.IsOptional {
 						missingAuth = true
 					}
 				} else {
@@ -161,7 +161,7 @@ func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 	}
 	fmt.Printf("Provider '%s' is valid\n", cfg.Provider)
 
-	if desc.Capability == providerreg.UpdateOnly {
+	if desc.Capability == providerreg.CapabilityUpdateOnly {
 		fmt.Printf("\nProvider '%s' does not support connectivity check via GetRecords\n", cfg.Provider)
 		fmt.Println("(update-only API; use 'ddns6 run' to verify updates, or the provider web panel)")
 		return fmt.Errorf("%s does not support 'check' via api - %s only provides update endpoints", cfg.Provider, cfg.Provider)

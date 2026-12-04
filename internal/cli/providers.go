@@ -5,7 +5,7 @@ package cli
 //
 // 新增运营商步骤：
 //  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider（包注释说明认证与 zone/apex）
-//  2. 同包 register.go 中 providerreg.Register（声明 Capability：Full 或 UpdateOnly）
+//  2. 同包 register.go 中 providerreg.Register（声明 Capability：CapabilityFull 或 CapabilityUpdateOnly）
 //  3. 在 internal/providers/all 追加空白 import
 //  4. 运行 go generate ./internal/providerreg/... 同步 docs/providers.md 与 README 数量
 //  5. 按需更新 docs/provider-candidates.md 与配置示例
@@ -24,7 +24,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/all" // 触发全部运营商自注册
 )
 
-// isUpdateOnlyProvider 判断运营商是否为 UpdateOnly（由 registry Capability 派生）。
+// isUpdateOnlyProvider 判断运营商是否为 CapabilityUpdateOnly（由 registry Capability 派生）。
 func isUpdateOnlyProvider(name string) bool {
 	return providerreg.IsUpdateOnly(name)
 }
@@ -35,16 +35,15 @@ var serviceRunner = ddns.RunService
 // registerProviders 把 registry 中每家运营商注册为 run 的子命令。
 func registerProviders() {
 	for _, p := range providerreg.All() {
-		pd := p
 		cmd := &cobra.Command{
-			Use:   pd.Name,
-			Short: pd.Short,
+			Use:   p.Name,
+			Short: p.Short,
 			Long: fmt.Sprintf(`%s provider for DDNS6
 
 使用方式:
   ddns6 run %s [flags]
 
-必填参数:
+参数:
 %s
 全局参数:
   --domain string       根域名（必填，如 example.com）
@@ -57,15 +56,15 @@ func registerProviders() {
 示例:
   ddns6 run %s --domain example.com --subdomain www %s
   ddns6 run %s --domain example.com --subdomain www --subdomain @ %s`,
-				pd.Name, pd.Name,
-				formatProviderFlags(pd.Flags),
-				pd.Name, formatSampleFlags(pd.Flags),
-				pd.Name, formatSampleFlags(pd.Flags)),
+				p.Name, p.Name,
+				formatProviderFlags(p.Flags),
+				p.Name, formatSampleFlags(p.Flags),
+				p.Name, formatSampleFlags(p.Flags)),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				if err := requireFlags(cmd, pd.Flags); err != nil {
+				if err := requireFlags(cmd, p.Flags); err != nil {
 					return err
 				}
-				domains, task, err := runProviderFromCmd(cmd, pd)
+				domains, task, err := runProviderFromCmd(cmd, p)
 				if err != nil {
 					return err
 				}
@@ -73,7 +72,7 @@ func registerProviders() {
 				return serviceRunner(domains, task, getDuration(cmd, "interval"), ddns.DefaultIPv6Fetchers(), iface, getString(cmd, "metrics-addr"))
 			},
 		}
-		for _, f := range pd.Flags {
+		for _, f := range p.Flags {
 			cmd.Flags().String(f.Name, "", f.Usage)
 		}
 		runCmd.AddCommand(cmd)
@@ -86,21 +85,20 @@ type providerCmdHandler func(cmd *cobra.Command, domains []*ddns.Domain, p ddns.
 // registerProviderSubCommands 复用 registry 的认证 flag，为 parent 挂载子命令。
 func registerProviderSubCommands(parent *cobra.Command, commandName string, extraFlags func(cmd *cobra.Command), handler providerCmdHandler) {
 	for _, p := range providerreg.All() {
-		pd := p
-		if pd.Capability == providerreg.UpdateOnly {
-			registerRestrictedCommand(parent, commandName, pd)
+		if p.Capability == providerreg.CapabilityUpdateOnly {
+			registerRestrictedCommand(parent, commandName, p)
 			continue
 		}
 
 		cmd := &cobra.Command{
-			Use:   pd.Name,
-			Short: fmt.Sprintf("%s DNS records for %s", commandName, pd.Name),
+			Use:   p.Name,
+			Short: fmt.Sprintf("%s DNS records for %s", commandName, p.Name),
 			Long: fmt.Sprintf(`%s DNS records using %s provider.
 
 使用方式:
   ddns6 %s %s [flags]
 
-必填参数:
+参数:
 %s
 全局参数:
   --domain string       根域名（必填，如 example.com）
@@ -110,23 +108,23 @@ func registerProviderSubCommands(parent *cobra.Command, commandName string, extr
 
 示例:
   ddns6 %s %s --domain example.com --subdomain www %s`,
-				commandName, pd.Name,
-				commandName, pd.Name,
-				formatProviderFlags(pd.Flags),
-				commandName, pd.Name, formatSampleFlags(pd.Flags),
+				commandName, p.Name,
+				commandName, p.Name,
+				formatProviderFlags(p.Flags),
+				commandName, p.Name, formatSampleFlags(p.Flags),
 			),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				if err := requireFlags(cmd, pd.Flags); err != nil {
+				if err := requireFlags(cmd, p.Flags); err != nil {
 					return err
 				}
-				domains, provider, err := runProviderFromCmd(cmd, pd)
+				domains, provider, err := runProviderFromCmd(cmd, p)
 				if err != nil {
 					return err
 				}
 				return handler(cmd, domains, provider)
 			},
 		}
-		for _, f := range pd.Flags {
+		for _, f := range p.Flags {
 			cmd.Flags().String(f.Name, "", f.Usage)
 		}
 		if extraFlags != nil {
@@ -162,22 +160,35 @@ func runProviderFromCmd(cmd *cobra.Command, pd providerreg.Descriptor) ([]*ddns.
 	return domains, p, nil
 }
 
-// authFromFlags 将 CLI flag 读入 snake_case auth map。
+// authFromFlags 将 CLI flag 读入 snake_case auth map（值经 TrimSpace）。
 func authFromFlags(cmd *cobra.Command, flags []providerreg.Flag) map[string]string {
 	auth := make(map[string]string, len(flags))
 	for _, f := range flags {
-		if v := getString(cmd, f.Name); v != "" {
+		v := strings.TrimSpace(getString(cmd, f.Name))
+		if v != "" {
 			auth[providerreg.AuthKey(f.Name)] = v
 		}
 	}
 	return auth
 }
 
-// formatProviderFlags 把认证 flag 列表格式化为帮助里的「必填参数」段落。
+// formatProviderFlags 把认证 flag 列表格式化为帮助里的「参数」段落。
+// 必填在前、可选在后；可选项 usage 后缀标记「(可选)」。
 func formatProviderFlags(flags []providerreg.Flag) string {
-	var b strings.Builder
+	var required, optional []providerreg.Flag
 	for _, f := range flags {
+		if f.IsOptional {
+			optional = append(optional, f)
+		} else {
+			required = append(required, f)
+		}
+	}
+	var b strings.Builder
+	for _, f := range required {
 		fmt.Fprintf(&b, "  --%-20s %s\n", f.Name, f.Usage)
+	}
+	for _, f := range optional {
+		fmt.Fprintf(&b, "  --%-20s %s (可选)\n", f.Name, f.Usage)
 	}
 	return b.String()
 }
@@ -191,17 +202,17 @@ func formatSampleFlags(flags []providerreg.Flag) string {
 	return b.String()
 }
 
-// requireFlags 校验必填字符串 flag 均已提供非空值。
+// requireFlags 校验必填字符串 flag 均已提供非空值（与 RequireAuth 一样 TrimSpace）。
 func requireFlags(cmd *cobra.Command, flags []providerreg.Flag) error {
 	for _, f := range flags {
-		if f.Optional {
+		if f.IsOptional {
 			continue
 		}
 		v, err := cmd.Flags().GetString(f.Name)
 		if err != nil {
 			return fmt.Errorf("invalid --%s flag: %w", f.Name, err)
 		}
-		if v == "" {
+		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("--%s is required (use --help to see details)", f.Name)
 		}
 	}
@@ -238,10 +249,15 @@ func configModeExtraArgs(args []string) (showHelp bool, err error) {
 }
 
 // runWithConfig 加载 ~/.ddns6/config.yaml，构造域名与 Provider，再交给 handler。
+// records/clean 在创建 Provider 前拦截 CapabilityUpdateOnly（与 check 对齐）。
 func runWithConfig(cmd *cobra.Command, commandName string, handler func(cmd *cobra.Command, cfg *config.Config, domains []*ddns.Domain, p ddns.DNSProvider) error) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("cannot load config: %w\n\nuse 'ddns6 init' to create a config file, or specify a provider: ddns6 %s <provider> --help", err, commandName)
+	}
+
+	if (commandName == "records" || commandName == "clean") && isUpdateOnlyProvider(cfg.Provider) {
+		return fmt.Errorf("%s does not support '%s' via api - %s only provides update endpoints, use its web panel to manage records", cfg.Provider, commandName, cfg.Provider)
 	}
 
 	domains := buildDomains(cfg.Domain, cfg.Subdomains, cfg.EffectiveTTL())
