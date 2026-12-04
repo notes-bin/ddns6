@@ -4,10 +4,11 @@ package cli
 // 本文件负责：空白导入 all、把 registry 挂到 Cobra、配置模式创建 Provider。
 //
 // 新增运营商步骤：
-//  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider
-//  2. 同包 register.go 中 providerreg.Register（声明 Capability）
+//  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider（包注释说明认证与 zone/apex）
+//  2. 同包 register.go 中 providerreg.Register（声明 Capability：Full 或 UpdateOnly）
 //  3. 在 internal/providers/all 追加空白 import
-//  4. 运行 go generate ./internal/providerreg/... 同步文档（见 Phase 2）
+//  4. 运行 go generate ./internal/providerreg/... 同步 docs/providers.md 与 README 数量
+//  5. 按需更新 docs/provider-candidates.md 与配置示例
 
 import (
 	"context"

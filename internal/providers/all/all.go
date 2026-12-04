@@ -1,6 +1,7 @@
 // Package all 通过空白 import 触发全部 DNS 运营商的 init 自注册。
 //
-// CLI / 工具只依赖本包一次，即可填充 providerreg；新增运营商时在此追加一行 import。
+// CLI、gendocs 与 docs 同步测试只依赖本包一次，即可填充 providerreg。
+// 新增运营商：实现包 + register.go 后，在此追加一行空白 import，再 go generate。
 package all
 
 import (

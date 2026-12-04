@@ -1,8 +1,12 @@
 // Package providerreg 是 DNS 运营商的唯一注册表，与 Cobra / CLI 解耦。
 //
-// 各 internal/providers/<name> 在 init 中调用 Register；
-// internal/providers/all 通过空白 import 触发全部自注册。
-// CLI 仅依赖本包与 all，不再维护巨型工厂表。
+// 各 internal/providers/<name> 在 init 中调用 Register，声明 Name、Flags、Capability 与 New。
+// Capability 为 Full 或 UpdateOnly，供 records/clean/check 与 list 派生行为。
+//
+// internal/providers/all 通过空白 import 触发全部自注册；
+// CLI 与 gendocs 只依赖本包与 all，不再维护巨型工厂表。
+//
+// 文档对照表：go generate ./internal/providerreg/...（cmd/gendocs）。
 package providerreg
 
 import (

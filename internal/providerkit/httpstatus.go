@@ -1,5 +1,9 @@
-// Package providerkit 提供 DNS 运营商实现的薄辅助（zone 探测约定、HTTP 状态分类、分页），
-// 避免各包复制易错逻辑。新运营商优先使用；旧包可渐进迁移，不强制改写。
+// Package providerkit 提供 DNS 运营商实现的薄辅助。
+//
+// 涵盖 zone 探测约定（最长匹配、仅「不存在」可试下一候选）、
+// HTTP 状态分类与简单分页收集，避免各包复制易错逻辑。
+//
+// 新运营商优先使用；旧包可渐进迁移，不强制改写。
 package providerkit
 
 import "net/http"
