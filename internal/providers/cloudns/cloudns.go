@@ -1,10 +1,10 @@
 // Package cloudns 实现 ClouDNS 的 ddns.DNSProvider。
 //
-// 认证：auth-id（主账号）或 sub-auth-id（子账号）加 auth-password，
-// 以表单参数随每次请求提交（POST，避免密码出现在 URL / 日志中）。
-// 同时提供 sub-auth-id 与 auth-id 时，优先使用 sub-auth-id。
+// 认证为 auth-id（或 sub-auth-id）加 auth-password，以 POST 表单提交，避免密码出现在 URL。
+// 同时提供二者时优先使用 sub-auth-id。
 //
-// zone 通过 dns/get-zone-info.json 按 ZoneCandidates 探测。
+// zone 经 dns/get-zone-info.json 按 ZoneCandidates 从长到短探测。
+// TTL 会向上取整到 ClouDNS 允许的档位（如 60、300、900…）。
 //
 // 构造：NewClient(authID, subAuthID, authPassword, opts…)。
 package cloudns
