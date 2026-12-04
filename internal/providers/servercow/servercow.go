@@ -1,12 +1,11 @@
 // Package servercow 实现 Servercow DNS 的 ddns.DNSProvider。
 //
-// 使用 Servercow DNS API（https://api.servercow.de/dns/v1/domains），
-// 以 X-Auth-Username / X-Auth-Password 请求头认证。
+// 基址 https://api.servercow.de/dns/v1/domains；
+// 认证头为 X-Auth-Username / X-Auth-Password。
 //
-// Servercow 没有记录 ID：记录以 (name, type) 标识一个记录集，content 可为单值或多值，
-// POST 会整体覆盖该记录集，DELETE 会删除整个记录集。因此 Add/Modify/Delete 采用
-// 「读取现有值 → 修改 → 写回」流程，RecordInfo.ID 编码为 "name|value"，
-// 并用互斥锁串行化同一客户端的读改写，避免并发丢失更新。
+// 无记录 ID：同名同类型为一组 content（可多值）；
+// POST 覆盖整组，DELETE 删除整组。
+// Add/Modify/Delete 采用读改写，并用互斥锁串行化；ID 编码为 "name|value"。
 //
 // 构造：NewClient(username, password, opts…)。
 package servercow
