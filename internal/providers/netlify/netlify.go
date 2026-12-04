@@ -1,7 +1,12 @@
 // Package netlify 实现 Netlify DNS 的 ddns.DNSProvider。
 //
-// 使用 Bearer Token 调用 REST API；zone 按 ZoneCandidates 匹配并缓存。
-// API 无记录更新端点，ModifyRecord 采用先新增再删除旧记录。
+// 使用 Bearer Token 调用 API v1；dns_zones 按名称匹配 ZoneCandidates 并缓存 zone id。
+//
+// Netlify 无记录原地更新端点：ModifyRecord 先 POST 新建，再 DELETE 旧记录。
+//
+// 若删旧失败，会尽力删除新建记录并返回错误，避免残留双 AAAA。
+//
+// 相对主机名 apex 使用 "@"。
 //
 // 构造：NewClient(token, opts…)。
 package netlify
@@ -131,8 +136,9 @@ func (c *Client) addRecord(ctx context.Context, record ddns.RecordInfo) (string,
 	return created.ID, nil
 }
 
-// ModifyRecord 修改 DNS 记录。
-// Netlify API 无 PUT/PATCH，按官方建议先新增再删除旧记录；删旧失败时回滚新建。
+// ModifyRecord 修改 DNS 记录（先增后删）。
+//
+// 要求 record.ID 为待替换的旧记录 id。删旧失败时若已拿到新记录 id，会尝试删除新建记录以免双值残留。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("netlify modify requires record id")
