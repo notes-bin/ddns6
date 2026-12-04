@@ -84,6 +84,22 @@ type DNSProvider interface {
 	DeleteRecord(ctx context.Context, record RecordInfo) error
 }
 
+// RemoteRecordsLister 可选接口：标明 GetRecords 是否返回权威区列表。
+//
+// duckdns/he/noip/dnsexit 等仅支持 update、GetRecords 恒为空的运营商应返回 false，
+// 编排层在本地 IP 未变时不会把「空列表」误判为记录被删而反复 Add。
+type RemoteRecordsLister interface {
+	ListsRemoteRecords() bool
+}
+
+// listsRemoteRecords 判断 provider 的 GetRecords 是否权威；未实现可选接口时视为权威。
+func listsRemoteRecords(p DNSProvider) bool {
+	if l, ok := p.(RemoteRecordsLister); ok {
+		return l.ListsRemoteRecords()
+	}
+	return true
+}
+
 // Domain 表示待同步的域名配置及缓存的 IPv6 地址。
 //
 // Domain/SubDomain/Type/TTL 在服务启动后视为只读，可无锁并发读。

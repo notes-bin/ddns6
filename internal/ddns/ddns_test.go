@@ -388,6 +388,49 @@ func TestSyncRecord_AddrUnchanged_RemoteMissing_Add(t *testing.T) {
 	}
 }
 
+// nonListingMock 模拟 duckdns/he/noip/dnsexit：GetRecords 恒空且非权威。
+type nonListingMock struct {
+	mockProvider
+}
+
+func (m *nonListingMock) ListsRemoteRecords() bool { return false }
+
+// TestSyncRecord_NonListing_CachedIP_SkipAdd 验证无列表运营商在 IP 未变时不因空列表强制 Add。
+func TestSyncRecord_NonListing_CachedIP_SkipAdd(t *testing.T) {
+	ctx := t.Context()
+	addr := net.ParseIP("2001:db8::1")
+	d := &Domain{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}
+	d.CheckAndSetAddr(addr)
+
+	m := &nonListingMock{}
+	if err := SyncRecord(ctx, d, addr, m); err != nil {
+		t.Fatalf("SyncRecord 不应返回错误: %v", err)
+	}
+	if m.getCalls != 1 {
+		t.Fatalf("仍应 GetRecords 一次, got %d", m.getCalls)
+	}
+	if m.addCalls != 0 {
+		t.Fatalf("非权威空列表 + IP 未变不应 Add, got %d", m.addCalls)
+	}
+}
+
+// TestSyncRecord_NonListing_IPChanged_StillAdd 验证无列表运营商在 IP 变化时仍走 Add/update。
+func TestSyncRecord_NonListing_IPChanged_StillAdd(t *testing.T) {
+	ctx := t.Context()
+	oldAddr := net.ParseIP("2001:db8::1")
+	newAddr := net.ParseIP("2001:db8::2")
+	d := &Domain{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}
+	d.CheckAndSetAddr(oldAddr)
+
+	m := &nonListingMock{}
+	if err := SyncRecord(ctx, d, newAddr, m); err != nil {
+		t.Fatalf("SyncRecord 不应返回错误: %v", err)
+	}
+	if m.addCalls != 1 {
+		t.Fatalf("IP 变化时应 Add 一次, got %d", m.addCalls)
+	}
+}
+
 // TestSyncRecord_AddrChanged_Update 验证地址变化时 SyncRecord 更新 DNS 与缓存。
 func TestSyncRecord_AddrChanged_Update(t *testing.T) {
 	ctx := t.Context()

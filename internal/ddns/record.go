@@ -65,6 +65,18 @@ func applyDNSRecords(ctx context.Context, d *Domain, p DNSProvider, addr net.IP,
 	}
 
 	if len(matched) == 0 {
+		// 无权威列表的运营商（GetRecords 恒空）：本地 IP 未变则跳过，避免每次 interval 强制 update
+		if !listsRemoteRecords(p) {
+			d.lock()
+			cached := d.addr
+			d.unlock()
+			if cached != nil && cached.Equal(addr) {
+				slog.DebugContext(ctx, "non-listing provider: cached IP unchanged, skip Add", "module", "ddns",
+					"sync_id", syncID, "domain", d.Domain, "subdomain", d.SubDomain)
+				return nil
+			}
+		}
+
 		slog.DebugContext(ctx, "no AAAA record found, adding new record", "module", "ddns",
 			"sync_id", syncID, "domain", d.Domain, "subdomain", d.SubDomain,
 			"fqdn", fqdn, "ipv6", ipv6Str)
