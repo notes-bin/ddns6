@@ -231,7 +231,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			continue
 		}
 		name := zoneName
-		if r.Name != "" {
+		if r.Name != "" && r.Name != "@" {
 			name = r.Name + "." + zoneName
 		}
 		result = append(result, ddns.RecordInfo{
@@ -277,23 +277,21 @@ func relativeHost(fulldomain, zone string) string {
 	return fqdn
 }
 
-// findZone 按 ZoneCandidates 匹配 Bunny Domain，命中后缓存 zone id。
+// findZone 按 ZoneCandidates 从长到短匹配 Bunny Domain，命中后缓存 zone id。
+// 对每个候选先查缓存再查列表，避免短后缀缓存跳过更长真实 zone。
 func (c *Client) findZone(ctx context.Context, fulldomain string) (int64, string, error) {
 	candidate := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
-	for _, root := range domainutil.ZoneCandidates(candidate) {
-		if v, ok := c.zoneCache.Load(root); ok {
-			if id, ok := v.(int64); ok {
-				return id, root, nil
-			}
-		}
-	}
-
 	zones, err := c.listZones(ctx)
 	if err != nil {
 		return 0, "", err
 	}
 
 	for _, root := range domainutil.ZoneCandidates(candidate) {
+		if v, ok := c.zoneCache.Load(root); ok {
+			if id, ok := v.(int64); ok {
+				return id, root, nil
+			}
+		}
 		for _, z := range zones {
 			domain := strings.ToLower(strings.TrimSuffix(z.Domain, "."))
 			if domain == root {

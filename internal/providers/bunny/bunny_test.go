@@ -223,3 +223,37 @@ func TestClient(t *testing.T) {
 		})
 	}
 }
+
+// TestFindZone_LongestMatchDespiteParentCache 验证父 zone 已缓存时仍优先命中更长子 zone。
+func TestFindZone_LongestMatchDespiteParentCache(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/dnszone" && r.Method == http.MethodGet:
+			json.NewEncoder(w).Encode(map[string]any{
+				"Items": []dnsZone{
+					{ID: 1, Domain: "example.com"},
+					{ID: 2, Domain: "delegated.example.com"},
+				},
+			})
+		case r.URL.Path == "/dnszone/2" && r.Method == http.MethodGet:
+			json.NewEncoder(w).Encode(dnsZone{
+				ID: 2, Domain: "delegated.example.com",
+				Records: []dnsRecord{{ID: 9, Type: 1, Name: "", Value: "2001:db8::9", TTL: 300}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-api-key", WithBaseURL(server.URL))
+	client.zoneCache.Store("example.com", int64(1))
+
+	records, err := client.GetRecords(t.Context(), "delegated.example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 1 || records[0].Zone != "delegated.example.com" {
+		t.Fatalf("expected delegated zone, got %+v", records)
+	}
+}
