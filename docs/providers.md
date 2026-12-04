@@ -46,11 +46,11 @@
 | Exoscale | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | EXO2-HMAC-SHA256 |
 | Vercel | `vercel` | `--token` | `token` | 支持 | Vercel DNS REST API |
 | Vultr | `vultr` | `--api-key` | `api_key` | 支持 | Vultr DNS API v2 |
-| Gandi LiveDNS | `gandi` | `--token` | `token` | 支持 | LiveDNS v5，Personal Access Token（Bearer） |
-| Scaleway | `scaleway` | `--token` | `token` | 支持 | Domain DNS API v2beta1（`X-Auth-Token`） |
-| Bunny.net | `bunny` | `--api-key` | `api_key` | 支持 | AccessKey REST API |
-| Netlify | `netlify` | `--token` | `token` | 支持 | Netlify DNS zones REST；更新为先增后删 |
-| Infomaniak | `infomaniak` | `--token` | `token` | 支持 | Infomaniak API v2 zones/records |
+| Gandi LiveDNS | `gandi` | `--token` | `token` | 支持 | LiveDNS v5，Bearer PAT；rrset PUT/DELETE |
+| Scaleway | `scaleway` | `--token` | `token` | 支持 | Domain DNS v2beta1（`X-Auth-Token`）；分页拉取 |
+| Bunny.net | `bunny` | `--api-key` | `api_key` | 支持 | AccessKey；zone 最长匹配；AAAA 类型码=1 |
+| Netlify | `netlify` | `--token` | `token` | 支持 | DNS zones REST；Modify 先增后删并回滚 |
+| Infomaniak | `infomaniak` | `--token` | `token` | 支持 | API v2；apex `source` 为空串 |
 
 ## 受限运营商
 
@@ -154,6 +154,91 @@ ddns6 run alicloud --domain example.com --subdomain www \
 
 Access Key 建议使用 RAM 子用户，并仅授予 DNS 相关最小权限。
 
+### Gandi LiveDNS（gandi）
+
+```yaml
+provider: "gandi"
+auth:
+  token: "YOUR_GANDI_PAT"
+domain: "example.com"
+subdomains:
+  - "www"
+```
+
+```bash
+ddns6 run gandi --domain example.com --subdomain www --token YOUR_GANDI_PAT
+```
+
+使用 [Gandi](https://www.gandi.net/) Personal Access Token（Bearer）。记录按 rrset 管理，同名同类型多值会被 PUT 覆盖为单值（DDNS 场景通常仅一条 AAAA）。
+
+### Scaleway（scaleway）
+
+```yaml
+provider: "scaleway"
+auth:
+  token: "YOUR_SCALEWAY_TOKEN"
+domain: "example.com"
+subdomains:
+  - "www"
+```
+
+```bash
+ddns6 run scaleway --domain example.com --subdomain www --token YOUR_SCALEWAY_TOKEN
+```
+
+Token 作为 `X-Auth-Token`。客户端会分页拉取 dns-zones 与 records，避免账户 zone/记录较多时漏查。
+
+### Bunny.net（bunny）
+
+```yaml
+provider: "bunny"
+auth:
+  api_key: "YOUR_BUNNY_API_KEY"
+domain: "example.com"
+subdomains:
+  - "www"
+```
+
+```bash
+ddns6 run bunny --domain example.com --subdomain www --api-key YOUR_BUNNY_API_KEY
+```
+
+API Key 作为 `AccessKey` 头。Zone 按账户 Domain 最长匹配，避免父域缓存抢先命中子 zone。
+
+### Netlify（netlify）
+
+```yaml
+provider: "netlify"
+auth:
+  token: "YOUR_NETLIFY_TOKEN"
+domain: "example.com"
+subdomains:
+  - "www"
+```
+
+```bash
+ddns6 run netlify --domain example.com --subdomain www --token YOUR_NETLIFY_TOKEN
+```
+
+API 无原地更新：修改时先新增再删除旧记录；若删旧失败会尝试回滚新建记录。
+
+### Infomaniak（infomaniak）
+
+```yaml
+provider: "infomaniak"
+auth:
+  token: "YOUR_INFOMANIAK_TOKEN"
+domain: "example.com"
+subdomains:
+  - "www"
+```
+
+```bash
+ddns6 run infomaniak --domain example.com --subdomain www --token YOUR_INFOMANIAK_TOKEN
+```
+
+Token 需具备 domain/dns 读写范围。apex 记录的 `source` 为空字符串；`--domain` / `domain` 应填写真实 DNS zone。
+
 ## 注意事项
 
 **Cloudflare API Token 权限**  
@@ -175,4 +260,7 @@ Azure DNS 须同时提供四个字段：`subscription_id`、`tenant_id`、`clien
 凭据仅存于配置文件或环境变量，勿提交至版本库。Unix 加载配置时对过宽权限 fail-closed。Docker 优先挂载配置目录（Compose 默认 `ddns6-config`），避免密钥出现在容器 argv（详见 `docs/deployment.md`）。
 
 **GetRecords 语义**  
-编排层对同一根域名只查询一次；各运营商实现应返回该 zone 下指定类型的记录列表，由客户端按子域名匹配。
+编排层对同一根域名只查询一次；各运营商实现应返回该 zone 下指定类型的记录列表，由客户端按子域名匹配。Zone 探测应优先最长匹配，且勿在鉴权失败时伪装成「zone not found」。
+
+**分页与多值**  
+对仅提供列表分页的 API（如 Scaleway），实现须翻页拉全；对 rrset/整组覆盖型 API（如 Gandi），同名同类型多值在 DDNS 场景下通常被收敛为单条 AAAA。
