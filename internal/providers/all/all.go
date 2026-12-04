@@ -1,0 +1,40 @@
+// Package all 通过空白 import 触发全部 DNS 运营商的 init 自注册。
+//
+// CLI / 工具只依赖本包一次，即可填充 providerreg；新增运营商时在此追加一行 import。
+package all
+
+import (
+	_ "github.com/notes-bin/ddns6/internal/providers/alicloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/aws"
+	_ "github.com/notes-bin/ddns6/internal/providers/azure"
+	_ "github.com/notes-bin/ddns6/internal/providers/baiducloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/bunny"
+	_ "github.com/notes-bin/ddns6/internal/providers/cloudflare"
+	_ "github.com/notes-bin/ddns6/internal/providers/desec"
+	_ "github.com/notes-bin/ddns6/internal/providers/digitalocean"
+	_ "github.com/notes-bin/ddns6/internal/providers/dnsexit"
+	_ "github.com/notes-bin/ddns6/internal/providers/dnsimple"
+	_ "github.com/notes-bin/ddns6/internal/providers/dnspod"
+	_ "github.com/notes-bin/ddns6/internal/providers/dpi"
+	_ "github.com/notes-bin/ddns6/internal/providers/duckdns"
+	_ "github.com/notes-bin/ddns6/internal/providers/dynv6"
+	_ "github.com/notes-bin/ddns6/internal/providers/exoscale"
+	_ "github.com/notes-bin/ddns6/internal/providers/gandi"
+	_ "github.com/notes-bin/ddns6/internal/providers/gcloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/godaddy"
+	_ "github.com/notes-bin/ddns6/internal/providers/he"
+	_ "github.com/notes-bin/ddns6/internal/providers/hetzner"
+	_ "github.com/notes-bin/ddns6/internal/providers/huaweicloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/infomaniak"
+	_ "github.com/notes-bin/ddns6/internal/providers/ionos"
+	_ "github.com/notes-bin/ddns6/internal/providers/linode"
+	_ "github.com/notes-bin/ddns6/internal/providers/namecheap"
+	_ "github.com/notes-bin/ddns6/internal/providers/namesilo"
+	_ "github.com/notes-bin/ddns6/internal/providers/netlify"
+	_ "github.com/notes-bin/ddns6/internal/providers/noip"
+	_ "github.com/notes-bin/ddns6/internal/providers/porkbun"
+	_ "github.com/notes-bin/ddns6/internal/providers/scaleway"
+	_ "github.com/notes-bin/ddns6/internal/providers/tencent"
+	_ "github.com/notes-bin/ddns6/internal/providers/vercel"
+	_ "github.com/notes-bin/ddns6/internal/providers/vultr"
+)
