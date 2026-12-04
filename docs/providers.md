@@ -3,6 +3,7 @@
 本文说明 ddns6 支持的 DNS 运营商、认证参数与配置文件字段。
 
 运行 `ddns6 list` 可在本地查看内置名单（不读配置、不访问网络）。
+对照表由 `go generate ./internal/providerreg/...` 从注册表生成；扩展候选见 [provider-candidates.md](provider-candidates.md)。
 
 ## 参数对应关系
 
