@@ -134,7 +134,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 // ModifyRecord 修改 DNS 记录（PUT 整条记录）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
-		return fmt.Errorf("simply: record ID is required to modify a record")
+		return fmt.Errorf("simply: record id is required to modify a record")
 	}
 	zone, body, err := buildBody(record)
 	if err != nil {
@@ -152,7 +152,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 // DeleteRecord 删除 DNS 记录。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
-		return fmt.Errorf("simply: record ID is required to delete a record")
+		return fmt.Errorf("simply: record id is required to delete a record")
 	}
 	zone, _ := domainutil.SplitDomain(record.Name, record.Zone)
 	slog.Debug("deleting Simply DNS record", "module", "simply", "zone", zone, "record_id", record.ID)
@@ -184,7 +184,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(apiResult.Records))
 	for _, r := range apiResult.Records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		// 构建完整记录名（含根域名），确保后续 Delete/Modify 能正确提取根域名
