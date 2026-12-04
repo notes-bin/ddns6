@@ -1,12 +1,13 @@
 package cli
 
-// 本文件集中定义并注册全部 DNS 运营商工厂（与 len(providerFactories) 一致），供 run / records / clean / init 复用。
+// 本文件集中定义并注册全部 DNS 运营商工厂（与 len(providerFactories) / ddns6 list 一致），
+// 供 run / records / clean / init / check 复用。
 //
 // 新增运营商步骤：
-//  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider
+//  1. 在 internal/providers/<name>/ 实现 ddns.DNSProvider（包注释说明认证与 zone/apex 约定）
 //  2. 在 providerFactories 追加一条（flags、run、fromConfig）
 //  3. 若 API 仅支持更新、不支持查询/删除，设置 noListClean
-//  4. 补充 docker-compose.yml / .env.example / README 中的对应说明
+//  4. 同步 docs/providers.md、README.md、docker-compose.yml、.env.example（数量与对照表）
 
 import (
 	"context"
