@@ -1,7 +1,14 @@
 // Package infomaniak 实现 Infomaniak DNS 的 ddns.DNSProvider。
 //
-// 使用 Bearer Token 调用 API v2（zones/records）；zone 按
-// /2/domains/{name}/zones 与 ZoneCandidates 探测。
+// 使用 Bearer Token 调用 Infomaniak API v2（zones / records）。
+//
+// Zone 优先校验 zoneHint（GET records 探测存在性），再试 /2/domains/{name}/zones，最后按 ZoneCandidates。
+//
+// domains 响应无明确后缀匹配时不回退到列表首项，避免绑错 zone。
+//
+// 记录字段：source 为相对主机名（apex 为空字符串），target 为记录值。
+//
+// 成功响应要求 result=success。
 //
 // 构造：NewClient(token, opts…)。
 package infomaniak
@@ -27,6 +34,7 @@ import (
 // 编译期断言：Client 实现 ddns.DNSProvider。
 var _ ddns.DNSProvider = (*Client)(nil)
 
+// defaultBaseURL 为 Infomaniak 公共 API 基址。
 const defaultBaseURL = "https://api.infomaniak.com"
 
 // Client Infomaniak DNS API 客户端。
@@ -273,7 +281,8 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 	return "", fmt.Errorf("infomaniak zone not found for %s", fulldomain)
 }
 
-// lookupZoneViaDomains 调用 GET /2/domains/{name}/zones，取匹配的 fqdn。
+// lookupZoneViaDomains 调用 GET /2/domains/{name}/zones，在返回列表中取与 name 相等或为其后缀的最长 fqdn。
+// 无匹配时返回错误（不回退到列表第一项）。
 func (c *Client) lookupZoneViaDomains(ctx context.Context, name string) (string, error) {
 	path := fmt.Sprintf("/2/domains/%s/zones", url.PathEscape(name))
 	data, err := c.doRequest(ctx, http.MethodGet, path, nil)
