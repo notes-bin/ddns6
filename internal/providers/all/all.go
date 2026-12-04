@@ -29,6 +29,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/infomaniak"
 	_ "github.com/notes-bin/ddns6/internal/providers/ionos"
 	_ "github.com/notes-bin/ddns6/internal/providers/linode"
+	_ "github.com/notes-bin/ddns6/internal/providers/luadns"
 	_ "github.com/notes-bin/ddns6/internal/providers/namecheap"
 	_ "github.com/notes-bin/ddns6/internal/providers/namecom"
 	_ "github.com/notes-bin/ddns6/internal/providers/namesilo"
