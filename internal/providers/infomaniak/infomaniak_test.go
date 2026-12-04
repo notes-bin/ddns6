@@ -2,6 +2,7 @@ package infomaniak
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
+	"github.com/notes-bin/ddns6/internal/providerkit"
 )
 
 // successJSON 包装 Infomaniak 成功响应。
@@ -270,7 +272,9 @@ func TestClient_DeleteRecord(t *testing.T) {
 // TestClient_APIError 验证非 success / 非 2xx 错误透传。
 func TestClient_APIError(t *testing.T) {
 	t.Run("http status", func(t *testing.T) {
+		var hits int
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"result": "error", "error": "unauthorized"})
 		}))
@@ -280,6 +284,12 @@ func TestClient_APIError(t *testing.T) {
 		_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 		if err == nil {
 			t.Fatal("expected error, got nil")
+		}
+		if !strings.Contains(err.Error(), "401") {
+			t.Errorf("expected status 401 in error, got: %v", err)
+		}
+		if hits != 1 {
+			t.Errorf("auth error should abort after first probe, got %d requests", hits)
 		}
 	})
 
@@ -304,6 +314,63 @@ func TestClient_APIError(t *testing.T) {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})
+}
+
+// TestClient_FindZone_AbortOnUnauthorized 验证 zoneExists 遇 401 立即中止，不继续候选。
+func TestClient_FindZone_AbortOnUnauthorized(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch {
+		case strings.Contains(r.URL.Path, "/domains/"):
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"result": "error"})
+		case strings.HasSuffix(r.URL.Path, "/records"):
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"result": "error"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("bad-token", WithBaseURL(server.URL))
+	_, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "401") {
+		t.Errorf("expected 401 abort, got: %v", err)
+	}
+	for _, p := range paths {
+		if strings.Contains(p, "/zones/example.com/") {
+			t.Fatalf("should abort before shorter candidate, paths=%v", paths)
+		}
+	}
+}
+
+// TestClassifyZoneErr 覆盖 ClassifyZoneHTTP 映射与非 HTTP 错误中止。
+func TestClassifyZoneErr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want providerkit.ZoneProbeAction
+	}{
+		{name: "404", err: &httpStatusError{status: http.StatusNotFound}, want: providerkit.ZoneTryNext},
+		{name: "401", err: &httpStatusError{status: http.StatusUnauthorized}, want: providerkit.ZoneAbort},
+		{name: "403", err: &httpStatusError{status: http.StatusForbidden}, want: providerkit.ZoneAbort},
+		{name: "500", err: &httpStatusError{status: http.StatusInternalServerError}, want: providerkit.ZoneAbort},
+		{name: "other", err: errors.New("decode"), want: providerkit.ZoneAbort},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyZoneErr(tt.err); got != tt.want {
+				t.Errorf("classifyZoneErr() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 // TestRecordSourceName 验证 source/name 互转辅助函数。

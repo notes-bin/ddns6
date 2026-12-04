@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/internal/providerkit"
 	"github.com/notes-bin/ddns6/pkg/domainutil"
 )
 
@@ -227,6 +229,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 // findZone 解析 fulldomain 对应的 Infomaniak zone FQDN。
 // 优先校验 zoneHint；否则先试 /2/domains/{name}/zones，再按 ZoneCandidates 探测。
+// 仅 404 / 探测未命中可试下一候选；401/403/5xx 等立即返回。
 func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (string, error) {
 	fulldomain = normalizeFQDN(fulldomain)
 	zoneHint = normalizeFQDN(zoneHint)
@@ -237,7 +240,11 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 				return z, nil
 			}
 		}
-		if c.zoneExists(ctx, zoneHint) {
+		exists, err := c.zoneExists(ctx, zoneHint)
+		if err != nil {
+			return "", err
+		}
+		if exists {
 			c.zoneCache.Store(zoneHint, zoneHint)
 			if fulldomain != "" {
 				c.zoneCache.Store(fulldomain, zoneHint)
@@ -255,7 +262,12 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 		}
 	}
 
-	if zone, err := c.lookupZoneViaDomains(ctx, fulldomain); err == nil {
+	zone, err := c.lookupZoneViaDomains(ctx, fulldomain)
+	if err != nil {
+		if classifyZoneErr(err) != providerkit.ZoneTryNext {
+			return "", err
+		}
+	} else if zone != "" {
 		c.zoneCache.Store(fulldomain, zone)
 		return zone, nil
 	}
@@ -267,12 +279,21 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 				return z, nil
 			}
 		}
-		if zone, err := c.lookupZoneViaDomains(ctx, cand); err == nil {
+		zone, err := c.lookupZoneViaDomains(ctx, cand)
+		if err != nil {
+			if classifyZoneErr(err) != providerkit.ZoneTryNext {
+				return "", err
+			}
+		} else if zone != "" {
 			c.zoneCache.Store(cand, zone)
 			c.zoneCache.Store(fulldomain, zone)
 			return zone, nil
 		}
-		if c.zoneExists(ctx, cand) {
+		exists, err := c.zoneExists(ctx, cand)
+		if err != nil {
+			return "", err
+		}
+		if exists {
 			c.zoneCache.Store(cand, cand)
 			c.zoneCache.Store(fulldomain, cand)
 			return cand, nil
@@ -282,7 +303,7 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 }
 
 // lookupZoneViaDomains 调用 GET /2/domains/{name}/zones，在返回列表中取与 name 相等或为其后缀的最长 fqdn。
-// 无匹配时返回错误（不回退到列表第一项）。
+// 无匹配时返回空字符串与 nil（不回退到列表第一项），由调用方试下一候选。
 func (c *Client) lookupZoneViaDomains(ctx context.Context, name string) (string, error) {
 	path := fmt.Sprintf("/2/domains/%s/zones", url.PathEscape(name))
 	data, err := c.doRequest(ctx, http.MethodGet, path, nil)
@@ -306,17 +327,41 @@ func (c *Client) lookupZoneViaDomains(ctx context.Context, name string) (string,
 			}
 		}
 	}
-	if best != "" {
-		return best, nil
-	}
-	return "", fmt.Errorf("zone not found in domains response for %s", name)
+	return best, nil
 }
 
 // zoneExists 通过列出 records 探测 zone 是否存在。
-func (c *Client) zoneExists(ctx context.Context, zone string) bool {
+// 仅将 404 视为不存在；鉴权失败等错误原样返回，避免被当成 not found。
+func (c *Client) zoneExists(ctx context.Context, zone string) (bool, error) {
 	path := fmt.Sprintf("/2/zones/%s/records", url.PathEscape(zone))
 	_, err := c.doRequest(ctx, http.MethodGet, path, nil)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	if classifyZoneErr(err) == providerkit.ZoneTryNext {
+		return false, nil
+	}
+	return false, err
+}
+
+// httpStatusError 表示 Infomaniak API 返回的非 2xx 响应。
+type httpStatusError struct {
+	status int
+	body   string
+}
+
+// Error 返回含状态码与响应正文的错误描述。
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("infomaniak api error: status %d, body: %s", e.status, e.body)
+}
+
+// classifyZoneErr 将 API 错误映射为 zone 探测动作（仅 404 可试下一候选）。
+func classifyZoneErr(err error) providerkit.ZoneProbeAction {
+	he, ok := errors.AsType[*httpStatusError](err)
+	if !ok {
+		return providerkit.ZoneAbort
+	}
+	return providerkit.ClassifyZoneHTTP(he.status)
 }
 
 // doRequest 执行 Bearer 认证 HTTP 请求；成功时要求 result==success，并返回 data 字段。
@@ -349,7 +394,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 		return nil, fmt.Errorf("failed to read infomaniak response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("infomaniak api error: status %d, body: %s", resp.StatusCode, string(respBody))
+		return nil, &httpStatusError{status: resp.StatusCode, body: string(respBody)}
 	}
 
 	var env apiEnvelope
