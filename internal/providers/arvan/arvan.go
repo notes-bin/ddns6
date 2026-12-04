@@ -3,7 +3,7 @@
 // 认证为 Authorization 头中的 API Token；无方案前缀时自动补 "Apikey "。
 //
 // 记录 API：/cdn/4.0/domains/{domain}/dns-records（列表分页、创建、更新、删除）。
-// 类型在响应中常为小写（aaaa），本包转为大写；AAAA 值取 value.ip。
+// 类型请求/响应均为小写（aaaa），对外转为大写；AAAA 的 value 为 [{ip}] 数组（读侧兼容旧 object）。
 // TTL 向上取整到 Arvan 允许档位。GetRecords 将入参当作已注册域名（不探测更短 zone）。
 //
 // 构造：NewClient(token, opts…)。
@@ -97,12 +97,12 @@ type dnsRecord struct {
 	TTL   int             `json:"ttl"`
 }
 
-// recordBody 为创建/更新记录的请求体。
+// recordBody 为创建/更新记录的请求体（A/AAAA 的 value 为对象数组）。
 type recordBody struct {
-	Type  string      `json:"type"`
-	Name  string      `json:"name"`
-	Value recordValue `json:"value"`
-	TTL   int         `json:"ttl"`
+	Type  string        `json:"type"`
+	Name  string        `json:"name"`
+	Value []recordValue `json:"value"`
+	TTL   int           `json:"ttl"`
 }
 
 // pageMeta 为分页信息。
@@ -142,6 +142,9 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 
 // ModifyRecord 修改 DNS 记录（PUT 完整记录体）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
+	if record.ID == "" {
+		return fmt.Errorf("arvan: record id is required to modify a record")
+	}
 	domain, sub := domainutil.SplitDomain(record.Name, record.Zone)
 	body, err := marshalRecord(record, sub)
 	if err != nil {
@@ -158,6 +161,9 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 
 // DeleteRecord 删除 DNS 记录。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	if record.ID == "" {
+		return fmt.Errorf("arvan: record id is required to delete a record")
+	}
 	domain, _ := domainutil.SplitDomain(record.Name, record.Zone)
 
 	slog.Debug("deleting Arvan DNS record", "module", "arvan", "domain", domain, "record_id", record.ID)
@@ -175,7 +181,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	slog.Debug("querying Arvan DNS records", "module", "arvan", "domain", domain, "type", recordType)
 
 	items, err := providerkit.CollectPages(ctx, func(ctx context.Context, page int) ([]dnsRecord, bool, error) {
-		query := url.Values{"page": {fmt.Sprint(page)}}
+		query := url.Values{
+			"page":     {fmt.Sprint(page)},
+			"per_page": {"100"},
+		}
 		if recordType != "" {
 			query.Set("type", strings.ToLower(recordType))
 		}
@@ -198,10 +207,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
-		var val recordValue
-		if len(r.Value) > 0 {
-			// value 结构因记录类型而异；解析失败时按空值处理，不影响其它记录
-			_ = json.Unmarshal(r.Value, &val)
+		ip, err := parseAAAAValue(r.Value)
+		if err != nil {
+			slog.Warn("skipping Arvan record with undecodable value", "module", "arvan", "id", r.ID, "type", r.Type, "error", err)
+			continue
 		}
 		name := domain
 		if r.Name != "@" && r.Name != "" {
@@ -212,19 +221,38 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			Name:  name,
 			Zone:  domain,
 			Type:  strings.ToUpper(r.Type),
-			Value: val.IP,
+			Value: ip,
 			TTL:   r.TTL,
 		})
 	}
 	return result, nil
 }
 
-// marshalRecord 构造创建/更新请求体；sub 为 "@" 时 name 保持 "@"。
+// parseAAAAValue 解析 A/AAAA 的 value：规范为 [{ip}]，并兼容历史单对象 {"ip":...}。
+func parseAAAAValue(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var arr []recordValue
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		if len(arr) == 0 {
+			return "", nil
+		}
+		return arr[0].IP, nil
+	}
+	var obj recordValue
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", fmt.Errorf("decode aaaa value: %w", err)
+	}
+	return obj.IP, nil
+}
+
+// marshalRecord 构造创建/更新请求体；sub 为 "@" 时 name 保持 "@"；type 统一小写。
 func marshalRecord(record ddns.RecordInfo, sub string) ([]byte, error) {
 	body, err := json.Marshal(recordBody{
-		Type:  record.Type,
+		Type:  strings.ToLower(record.Type),
 		Name:  sub,
-		Value: recordValue{IP: record.Value},
+		Value: []recordValue{{IP: record.Value}},
 		TTL:   normalizeTTL(record.TTL),
 	})
 	if err != nil {
@@ -281,7 +309,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, query url.V
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("arvan api error: status %d, body: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("arvan api error: status %d, body: %s", resp.StatusCode, httputil.TruncateForLog(string(respBody)))
 	}
 	return respBody, nil
 }
