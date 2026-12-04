@@ -99,7 +99,7 @@ type apiError struct {
 
 // Error 实现 error 接口。
 func (e *apiError) Error() string {
-	return fmt.Sprintf("conoha api error: status %d, body: %s", e.Status, e.Body)
+	return fmt.Sprintf("conoha api error: status %d, body: %s", e.Status, httputil.TruncateForLog(e.Body))
 }
 
 // tokenResponse 为 Identity v2.0 令牌响应中本包关心的部分。
@@ -162,6 +162,9 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 
 // ModifyRecord 修改 DNS 记录（PUT 完整记录体）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
+	if record.ID == "" {
+		return fmt.Errorf("conoha: record id is required to modify a record")
+	}
 	zone, body, err := c.writeTarget(record)
 	if err != nil {
 		return err
@@ -181,6 +184,9 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 
 // DeleteRecord 删除 DNS 记录。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	if record.ID == "" {
+		return fmt.Errorf("conoha: record id is required to delete a record")
+	}
 	zone, _ := domainutil.SplitDomain(record.Name, record.Zone)
 	id, err := c.zoneID(ctx, zone)
 	if err != nil {
@@ -220,7 +226,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(apiResult.Records))
 	for _, r := range apiResult.Records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		result = append(result, ddns.RecordInfo{
@@ -403,19 +409,21 @@ func findDNSEndpoint(tr tokenResponse) string {
 
 // doRequest 执行带 X-Auth-Token 的 DNS 请求；返回 401 时作废令牌并重试一次。
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-	for attempt := 0; ; attempt++ {
+	for attempt := range 2 {
 		token, dnsURL, err := c.authenticate(ctx)
 		if err != nil {
 			return nil, err
 		}
 		respBody, err := c.send(ctx, method, dnsURL+path, token, body)
-		var apiErr *apiError
-		if attempt == 0 && errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
-			c.invalidateToken(token)
-			continue
+		if attempt == 0 {
+			if apiErr, ok := errors.AsType[*apiError](err); ok && apiErr.Status == http.StatusUnauthorized {
+				c.invalidateToken(token)
+				continue
+			}
 		}
 		return respBody, err
 	}
+	panic("conoha: doRequest retry loop exited")
 }
 
 // send 发送一次 DNS 请求，检查 2xx 并返回响应体；非 2xx 返回 *apiError。
