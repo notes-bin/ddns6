@@ -23,8 +23,8 @@ jobs:
     name: quality gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -52,8 +52,8 @@ jobs:
             goarch: arm64
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -72,7 +72,7 @@ jobs:
           tar -czf "${BINARY}.tar.gz" \
             "$BINARY" LICENSE README.md
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.goos }}_${{ matrix.goarch }}
           path: ddns6_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz
@@ -84,7 +84,7 @@ jobs:
 
     steps:
       - name: 下载所有构建产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
 
       - name: 创建 Release
         uses: softprops/action-gh-release@v2
