@@ -50,14 +50,14 @@ func yamlScalar(s string) string {
 
 // Config 表示 ~/.ddns6/config.yaml 的完整配置结构。
 type Config struct {
-	Provider   string            `yaml:"provider"`            // 必填：DNS 运营商名称（如 tencent、cloudflare）
-	Auth       map[string]string `yaml:"auth"`                // 必填：运营商认证凭据（字段因运营商而异）
-	Domain     string            `yaml:"domain"`              // 必填：根域名（如 example.com）
-	Subdomains []string          `yaml:"subdomains"`          // 必填：子域名列表（如 ["www", "@"]）
-	Interval    string            `yaml:"interval"`                 // 可选：非 Linux 轮询间隔字符串（如 "10m"，默认 5m）
-	Interface   string            `yaml:"interface,omitempty"`      // 可选：监听的网络接口（仅 Linux Netlink）
-	TTL         int               `yaml:"ttl,omitempty"`            // 可选：DNS 记录 TTL 秒数（默认 600）
-	MetricsAddr string            `yaml:"metrics_addr,omitempty"`   // 可选：Prometheus /metrics 监听地址（仅 loopback）
+	Provider    string            `yaml:"provider"`               // 必填：DNS 运营商名称（如 tencent、cloudflare）
+	Auth        map[string]string `yaml:"auth"`                   // 必填：运营商认证凭据（字段因运营商而异）
+	Domain      string            `yaml:"domain"`                 // 必填：根域名（如 example.com）
+	Subdomains  []string          `yaml:"subdomains"`             // 必填：子域名列表（如 ["www", "@"]）
+	Interval    string            `yaml:"interval"`               // 可选：非 Linux 轮询间隔字符串（如 "10m"，默认 5m）
+	Interface   string            `yaml:"interface,omitempty"`    // 可选：监听的网络接口（仅 Linux Netlink）
+	TTL         int               `yaml:"ttl,omitempty"`          // 可选：DNS 记录 TTL 秒数（默认 600）
+	MetricsAddr string            `yaml:"metrics_addr,omitempty"` // 可选：Prometheus /metrics 监听地址（仅 loopback）
 }
 
 // ConfigDir 返回配置目录路径 ~/.ddns6。
@@ -159,10 +159,10 @@ func (c *Config) EffectiveTTL() int {
 //
 // 空值/零值表示不预填，相应字段在生成的配置中保持注释示例。
 type InitParams struct {
-	Provider   string            // DNS 运营商名称（如 tencent）
-	Auth       map[string]string // 认证凭据（如 secret_id, secret_key）
-	Domain     string
-	Subdomains []string
+	Provider    string            // DNS 运营商名称（如 tencent）
+	Auth        map[string]string // 认证凭据（如 secret_id, secret_key）
+	Domain      string
+	Subdomains  []string
 	TTL         int
 	Interval    string
 	Interface   string
