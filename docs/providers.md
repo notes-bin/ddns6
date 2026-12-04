@@ -14,7 +14,7 @@
 
 ## 对照表
 
-共 29 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
+共 30 家运营商，与 `internal/cli/providers.go` 中 `providerFactories` / `ddns6 list` 一致。
 
 | 运营商 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |--------|---------|---------|----------------------|---------------|------|
@@ -48,6 +48,7 @@
 | Vultr | `vultr` | `--api-key` | `api_key` | 支持 | Vultr DNS API v2 |
 | Gandi LiveDNS | `gandi` | `--token` | `token` | 支持 | LiveDNS v5，Personal Access Token（Bearer） |
 
+| Scaleway | `scaleway` | `--token` | `token` | 支持 | Domain DNS API v2beta1（`X-Auth-Token`） |
 ## 受限运营商
 
 `duckdns`、`he`、`noip`、`dnsexit` 的 API 无完整查询列表能力（仅更新或等价写操作）。对这些运营商执行 `records` 或 `clean` 会返回错误；`check` 亦不支持连通性探测。请在官网面板管理记录，或依赖 `run` 的冷启动强制推送。

@@ -44,6 +44,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/providers/namesilo"
 	"github.com/notes-bin/ddns6/internal/providers/noip"
 	"github.com/notes-bin/ddns6/internal/providers/porkbun"
+	"github.com/notes-bin/ddns6/internal/providers/scaleway"
 	"github.com/notes-bin/ddns6/internal/providers/tencent"
 	"github.com/notes-bin/ddns6/internal/providers/vercel"
 	"github.com/notes-bin/ddns6/internal/providers/vultr"
@@ -559,6 +560,20 @@ var providerFactories = []providerFactory{
 		},
 		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
 			return gandi.NewClient(cfg.Auth["token"]), nil
+		},
+	},
+	{
+		name: "scaleway", short: "Scaleway Domain DNS - 需 --token",
+		flags: []providerFlag{
+			{name: "token", usage: "Scaleway API Token (必填，X-Auth-Token)"},
+		},
+		run: func(cmd *cobra.Command) ([]*ddns.Domain, ddns.DNSProvider, error) {
+			return runWithClient(cmd, func() ddns.DNSProvider {
+				return scaleway.NewClient(getString(cmd, "token"))
+			})
+		},
+		fromConfig: func(cfg *config.Config) (ddns.DNSProvider, error) {
+			return scaleway.NewClient(cfg.Auth["token"]), nil
 		},
 	},
 }
