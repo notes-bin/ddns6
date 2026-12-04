@@ -162,8 +162,11 @@ func TestClient(t *testing.T) {
 					t.Fatalf("expected set change, got %+v", payload)
 				}
 				set := payload.Changes[0].Set
-				if set.IDFields.Name != "www" || set.IDFields.Type != "AAAA" {
+				if set.IDFields == nil || set.IDFields.Name != "www" || set.IDFields.Type != "AAAA" {
 					t.Errorf("unexpected id_fields: %+v", set.IDFields)
+				}
+				if strings.Contains(string(body), `"id":""`) || strings.Contains(string(body), `"ttl":0`) {
+					t.Errorf("id_fields should omit empty fields, body=%s", body)
 				}
 				w.WriteHeader(http.StatusOK)
 				json.NewEncoder(w).Encode(map[string]any{"records": []any{}})

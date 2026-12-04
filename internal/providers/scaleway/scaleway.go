@@ -86,11 +86,19 @@ func (z dnsZone) zoneName() string {
 
 // dnsRecord 表示 Scaleway DNS 记录。
 type dnsRecord struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-	TTL  int    `json:"ttl"`
-	Data string `json:"data"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type,omitempty"`
+	TTL  int    `json:"ttl,omitempty"`
+	Data string `json:"data,omitempty"`
+}
+
+// recordIDFields 用于 set/delete 的匹配字段（仅序列化非空项）。
+type recordIDFields struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type,omitempty"`
+	Data string `json:"data,omitempty"`
 }
 
 // recordChangeBody 为 PATCH /dns-zones/{zone}/records 请求体。
@@ -111,16 +119,17 @@ type recordChangeAdd struct {
 	Records []dnsRecord `json:"records"`
 }
 
-// recordChangeSet 按 id_fields 覆盖同名同类型记录。
+// recordChangeSet 按 id 或 id_fields 覆盖记录。
 type recordChangeSet struct {
-	IDFields dnsRecord   `json:"id_fields"`
-	Records  []dnsRecord `json:"records"`
+	ID       string          `json:"id,omitempty"`
+	IDFields *recordIDFields `json:"id_fields,omitempty"`
+	Records  []dnsRecord     `json:"records"`
 }
 
 // recordChangeDelete 按 id 或 id_fields 删除。
 type recordChangeDelete struct {
-	ID       string     `json:"id,omitempty"`
-	IDFields *dnsRecord `json:"id_fields,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	IDFields *recordIDFields `json:"id_fields,omitempty"`
 }
 
 // AddRecord 添加 DNS 记录（PATCH add）。
@@ -155,7 +164,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 修改 DNS 记录（PATCH set，按 name+type 覆盖）。
+// ModifyRecord 修改 DNS 记录（PATCH set；有 ID 时按 id，否则按 name+type）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zone, name, err := c.resolveZoneName(ctx, record.Name, record.Zone)
 	if err != nil {
@@ -164,19 +173,22 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 
 	recType := cmp.Or(record.Type, "AAAA")
 	ttl := ddns.RecordTTL(record.TTL)
+	set := &recordChangeSet{
+		Records: []dnsRecord{{
+			Name: name,
+			Data: record.Value,
+			Type: recType,
+			TTL:  ttl,
+		}},
+	}
+	if record.ID != "" {
+		set.ID = record.ID
+	} else {
+		set.IDFields = &recordIDFields{Name: name, Type: recType}
+	}
 	payload, err := json.Marshal(recordChangeBody{
 		ReturnAllRecords: false,
-		Changes: []recordChange{{
-			Set: &recordChangeSet{
-				IDFields: dnsRecord{Name: name, Type: recType},
-				Records: []dnsRecord{{
-					Name: name,
-					Data: record.Value,
-					Type: recType,
-					TTL:  ttl,
-				}},
-			},
-		}},
+		Changes:          []recordChange{{Set: set}},
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal record: %w", err)
@@ -203,7 +215,7 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	if record.ID != "" {
 		del.ID = record.ID
 	} else {
-		del.IDFields = &dnsRecord{
+		del.IDFields = &recordIDFields{
 			Name: name,
 			Data: record.Value,
 			Type: cmp.Or(record.Type, "AAAA"),
@@ -224,7 +236,7 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	return err
 }
 
-// GetRecords 查询 DNS 记录（列出 zone 下指定类型的全部记录；回填 Zone）。
+// GetRecords 查询 DNS 记录（分页列出 zone 下指定类型的全部记录；回填 Zone）。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zone, _, err := c.resolveZoneName(ctx, fulldomain, "")
 	if err != nil {
@@ -232,22 +244,14 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 	recordType = cmp.Or(recordType, "AAAA")
 
-	path := fmt.Sprintf("/dns-zones/%s/records?type=%s", url.PathEscape(zone), url.QueryEscape(recordType))
 	slog.Debug("querying Scaleway DNS records", "module", "scaleway", "zone", zone, "type", recordType)
-	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+	records, err := c.listRecords(ctx, zone, recordType)
 	if err != nil {
 		return nil, err
 	}
 
-	var resp struct {
-		Records []dnsRecord `json:"records"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode scaleway records: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(resp.Records))
-	for _, r := range resp.Records {
+	result := make([]ddns.RecordInfo, 0, len(records))
+	for _, r := range records {
 		if recordType != "" && r.Type != recordType {
 			continue
 		}
@@ -267,6 +271,32 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return result, nil
 }
 
+// listRecords 分页拉取 zone 下指定类型的全部记录。
+func (c *Client) listRecords(ctx context.Context, zone, recordType string) ([]dnsRecord, error) {
+	const pageSize = 100
+	var all []dnsRecord
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("/dns-zones/%s/records?type=%s&page=%d&page_size=%d",
+			url.PathEscape(zone), url.QueryEscape(recordType), page, pageSize)
+		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Records    []dnsRecord `json:"records"`
+			TotalCount int         `json:"total_count"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			return nil, fmt.Errorf("failed to decode scaleway records: %w", err)
+		}
+		all = append(all, resp.Records...)
+		if len(resp.Records) == 0 || len(all) >= resp.TotalCount || len(resp.Records) < pageSize {
+			break
+		}
+	}
+	return all, nil
+}
+
 // resolveZoneName 解析 zone FQDN 与相对主机名（apex 为空字符串）。
 func (c *Client) resolveZoneName(ctx context.Context, name, zoneHint string) (zone, relative string, err error) {
 	zone, err = c.findZone(ctx, name, zoneHint)
@@ -281,7 +311,7 @@ func (c *Client) resolveZoneName(ctx context.Context, name, zoneHint string) (zo
 	return zone, relative, nil
 }
 
-// findZone 列出账户 dns-zones，再按 ZoneCandidates 从长到短匹配。
+// findZone 分页列出账户 dns-zones，再按 ZoneCandidates 从长到短匹配。
 func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (string, error) {
 	cacheKey := strings.ToLower(strings.TrimSuffix(cmp.Or(zoneHint, fulldomain), "."))
 	if v, ok := c.zoneCache.Load(cacheKey); ok {
@@ -290,20 +320,9 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 		}
 	}
 
-	body, err := c.doRequest(ctx, http.MethodGet, "/dns-zones", nil)
+	zones, err := c.listDNSZones(ctx)
 	if err != nil {
 		return "", err
-	}
-	var list struct {
-		DNSZones []dnsZone `json:"dns_zones"`
-	}
-	if err := json.Unmarshal(body, &list); err != nil {
-		return "", fmt.Errorf("failed to decode scaleway dns-zones: %w", err)
-	}
-
-	zones := make(map[string]struct{}, len(list.DNSZones))
-	for _, z := range list.DNSZones {
-		zones[z.zoneName()] = struct{}{}
 	}
 
 	candidate := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
@@ -323,6 +342,33 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 		}
 	}
 	return "", fmt.Errorf("scaleway zone not found for %s", fulldomain)
+}
+
+// listDNSZones 分页拉取账户下全部 DNS zone，返回 zone FQDN 集合。
+func (c *Client) listDNSZones(ctx context.Context) (map[string]struct{}, error) {
+	const pageSize = 100
+	zones := make(map[string]struct{})
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("/dns-zones?page=%d&page_size=%d", page, pageSize)
+		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var list struct {
+			DNSZones   []dnsZone `json:"dns_zones"`
+			TotalCount int       `json:"total_count"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return nil, fmt.Errorf("failed to decode scaleway dns-zones: %w", err)
+		}
+		for _, z := range list.DNSZones {
+			zones[z.zoneName()] = struct{}{}
+		}
+		if len(list.DNSZones) == 0 || len(zones) >= list.TotalCount || len(list.DNSZones) < pageSize {
+			break
+		}
+	}
+	return zones, nil
 }
 
 // doRequest 执行 Scaleway Domain DNS HTTP 请求（X-Auth-Token）。
