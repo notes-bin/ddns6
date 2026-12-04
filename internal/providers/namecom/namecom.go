@@ -1,7 +1,11 @@
-// Package namecom 实现 Name.com (API v4) 的 ddns.DNSProvider。
+// Package namecom 实现 Name.com DNS API v4 的 ddns.DNSProvider。
 //
-// 使用 HTTP Basic 认证（用户名 + API Token）；zone 通过 GET /domains/{domain}
-// 按 ZoneCandidates 探测，记录位于 /domains/{domain}/records。
+// 认证为 HTTP Basic（用户名 + API Token）。
+// 调用方 IP 须加入 Name.com API 白名单，否则可能 401/403。
+//
+// zone 经 GET /domains/{domain} 按 ZoneCandidates 探测；
+// 记录位于 /domains/{domain}/records（支持分页）。
+// TTL 低于 300 时会提升到 API 下限。
 //
 // 构造：NewClient(username, token, opts…)。
 package namecom
