@@ -195,7 +195,8 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	for i, r := range records {
 		result[i] = ddns.RecordInfo{
 			ID:    r.ID,
-			Name:  r.Name,
+			Name:  strings.TrimSuffix(r.Name, "."),
+			Zone:  fulldomain,
 			Type:  r.Type,
 			Value: r.Content,
 			TTL:   r.TTL,

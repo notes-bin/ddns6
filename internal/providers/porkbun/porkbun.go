@@ -184,7 +184,8 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	result := make([]ddns.RecordInfo, 0, len(resp.Records))
 	for _, r := range resp.Records {
 		result = append(result, ddns.RecordInfo{
-			Name:  r.Name,
+			Name:  strings.TrimSuffix(r.Name, "."),
+			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Content,
 			TTL:   parseTTL(r.TTL),

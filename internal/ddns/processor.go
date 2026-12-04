@@ -3,6 +3,7 @@ package ddns
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // CollectMatchingRecords 查询 DNS 记录并收集匹配结果，供 records/clean 使用。
@@ -62,6 +63,12 @@ func CollectMatchingRecords(ctx context.Context, p DNSProvider, domains []*Domai
 
 			if recordType != "" && r.Type != recordType {
 				continue
+			}
+
+			// 兜底：Name 去尾点，Zone 空则回填配置根域（clean/records 依赖此契约）
+			r.Name = strings.TrimSuffix(r.Name, ".")
+			if r.Zone == "" {
+				r.Zone = rootDomain
 			}
 
 			key := r.Key()

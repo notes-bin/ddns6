@@ -210,6 +210,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		}
 	}
 
+	zoneName, _ := domainutil.SplitDomain(fulldomain, fulldomain)
+	if zoneName == "" {
+		zoneName = strings.TrimSuffix(fulldomain, ".")
+	}
 	records := make([]ddns.RecordInfo, 0, len(allRecordsets))
 	for _, r := range allRecordsets {
 		value := ""
@@ -218,7 +222,8 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		}
 		records = append(records, ddns.RecordInfo{
 			ID:    r.ID,
-			Name:  r.Name,
+			Name:  strings.TrimSuffix(r.Name, "."),
+			Zone:  zoneName,
 			Type:  r.Type,
 			Value: value,
 			TTL:   r.TTL,
@@ -267,6 +272,7 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 
 // lookupZoneID 按精确 zone 名称查询一次。
 func (c *Client) lookupZoneID(ctx context.Context, zoneName string) (string, error) {
+	zoneName = strings.TrimSuffix(zoneName, ".")
 	slog.Debug("looking up HuaweiCloud zone", "module", "huaweicloud", "domain", zoneName)
 	reqURL := c.baseURL + "/v2/zones?name=" + url.QueryEscape(zoneName)
 	var result struct {
@@ -280,7 +286,8 @@ func (c *Client) lookupZoneID(ctx context.Context, zoneName string) (string, err
 	}
 	want := zoneName + "."
 	for _, zone := range result.Zones {
-		if zone.Name == want {
+		got := strings.TrimSuffix(zone.Name, ".")
+		if got == zoneName || zone.Name == want {
 			slog.Info("HuaweiCloud zone found",
 				"module", "huaweicloud",
 				"zone", zoneName, "zone_id", zone.ID)

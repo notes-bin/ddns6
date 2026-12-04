@@ -222,6 +222,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		result = append(result, ddns.RecordInfo{
 			ID:    r.RecordID,
 			Name:  recordName,
+			Zone:  zoneName,
 			Type:  recordType,
 			Value: r.RData,
 			TTL:   r.TTL,

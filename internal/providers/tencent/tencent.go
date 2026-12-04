@@ -343,6 +343,7 @@ func (ds *DNSPod) GetRecords(ctx context.Context, fulldomain, recordType string)
 		result = append(result, ddns.RecordInfo{
 			ID:    strconv.Itoa(r.RecordID),
 			Name:  recordName,
+			Zone:  domain,
 			Type:  r.RecordType,
 			Value: r.Value,
 			TTL:   r.TTL,

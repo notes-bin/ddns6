@@ -197,6 +197,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		result[i] = ddns.RecordInfo{
 			ID:    r.Data, // GoDaddy 无 ID 概念，用值作为标识
 			Name:  recordName,
+			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Data,
 			TTL:   r.TTL,

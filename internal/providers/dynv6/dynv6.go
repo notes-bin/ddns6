@@ -241,7 +241,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	// zone 级 IPv6（apex AAAA）；ID 带前缀，供 Modify/Delete 识别
 	if zone.IPv6 != "" && (recordType == "" || recordType == "AAAA") {
 		result = append(result, ddns.RecordInfo{
-			ID: zoneApexPrefix + zoneID, Name: zone.Name, Type: "AAAA", Value: zone.IPv6,
+			ID: zoneApexPrefix + zoneID, Name: zone.Name, Zone: zone.Name, Type: "AAAA", Value: zone.IPv6,
 		})
 	}
 
@@ -283,6 +283,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		result = append(result, ddns.RecordInfo{
 			ID:    r.ID,
 			Name:  name,
+			Zone:  zone.Name,
 			Type:  r.Type,
 			Value: r.Data,
 			TTL:   r.TTL,
