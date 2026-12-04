@@ -98,6 +98,9 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return []ddns.RecordInfo{}, nil
 }
 
+// ListsRemoteRecords 标明 GetRecords 非权威（仅 DDNS update API）。
+func (c *Client) ListsRemoteRecords() bool { return false }
+
 // update 执行 No-IP DDNS 更新（hostname/myip 走 url.Values 查询串）。
 func (c *Client) update(ctx context.Context, hostname, ip string) error {
 	q := url.Values{}
@@ -127,6 +130,9 @@ func (c *Client) update(ctx context.Context, hostname, ip string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("no-ip update failed: HTTP %d: %s", resp.StatusCode, httputil.TruncateForLog(string(body)))
+	}
 
 	response := strings.TrimSpace(string(body))
 
@@ -150,6 +156,6 @@ func (c *Client) update(ctx context.Context, hostname, ip string) error {
 		slog.Debug("No-IP API returned unexpected response",
 			"module", "noip",
 			"hostname", hostname, "response", response)
-		return fmt.Errorf("no-ip update failed: %s", response)
+		return fmt.Errorf("no-ip update failed: %s", httputil.TruncateForLog(response))
 	}
 }

@@ -96,6 +96,9 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return []ddns.RecordInfo{}, nil
 }
 
+// ListsRemoteRecords 标明 GetRecords 非权威（仅 DDNS update API）。
+func (c *Client) ListsRemoteRecords() bool { return false }
+
 // update 执行 HE DNS DDNS 更新请求（hostname/myip 经 url.Values 编码，Basic Auth）。
 func (c *Client) update(ctx context.Context, hostname, ip string) error {
 	q := url.Values{}
@@ -126,6 +129,9 @@ func (c *Client) update(ctx context.Context, hostname, ip string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("he dns update failed: HTTP %d: %s", resp.StatusCode, httputil.TruncateForLog(string(body)))
+	}
 
 	response := strings.TrimSpace(string(body))
 
@@ -149,6 +155,6 @@ func (c *Client) update(ctx context.Context, hostname, ip string) error {
 		slog.Debug("HE DNS API returned unexpected response",
 			"module", "he",
 			"hostname", hostname, "response", response)
-		return fmt.Errorf("he dns update failed: %s", response)
+		return fmt.Errorf("he dns update failed: %s", httputil.TruncateForLog(response))
 	}
 }

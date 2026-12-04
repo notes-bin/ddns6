@@ -92,6 +92,9 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return []ddns.RecordInfo{}, nil
 }
 
+// ListsRemoteRecords 标明 GetRecords 非权威（仅 update API）。
+func (c *Client) ListsRemoteRecords() bool { return false }
+
 // update 执行 DuckDNS 更新请求（domains/token/ipv6 经 url.Values 编码）。
 func (c *Client) update(ctx context.Context, domain, ip string) error {
 	// 从 fulldomain 中提取 DuckDNS 域名（去掉 .duckdns.org 后缀）
@@ -133,6 +136,9 @@ func (c *Client) update(ctx context.Context, domain, ip string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("duckdns update failed: HTTP %d: %s", resp.StatusCode, httputil.TruncateForLog(string(body)))
+	}
 
 	response := strings.TrimSpace(string(body))
 	// verbose=true 时响应为多行（OK\nip\nUPDATED），非 verbose 时为单行 OK
@@ -144,5 +150,5 @@ func (c *Client) update(ctx context.Context, domain, ip string) error {
 	slog.Debug("DuckDNS API returned unexpected response",
 		"module", "duckdns",
 		"domain", domain, "response", response)
-	return fmt.Errorf("duckdns update failed: %s", response)
+	return fmt.Errorf("duckdns update failed: %s", httputil.TruncateForLog(response))
 }

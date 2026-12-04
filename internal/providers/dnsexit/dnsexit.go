@@ -106,6 +106,9 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return nil, nil
 }
 
+// ListsRemoteRecords 标明 GetRecords 非权威（仅 update API）。
+func (c *Client) ListsRemoteRecords() bool { return false }
+
 // update 执行 DNSExit update 请求（TTL 单位为分钟）。
 func (c *Client) update(ctx context.Context, record ddns.RecordInfo) error {
 	domain, name := c.split(record)
