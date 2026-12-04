@@ -1,7 +1,9 @@
 // Package simply 实现 Simply.com DNS 的 ddns.DNSProvider。
 //
-// 使用 Simply.com API v2（https://api.simply.com/2），通过 HTTP Basic
-// （账号名 + API Key）认证，操作 my/products/{domain}/dns/records 下的记录。
+// 使用 API v2（https://api.simply.com/2），HTTP Basic（账号名 + API Key）。
+// 记录路径为 my/products/{domain}/dns/records。
+//
+// apex 相对名使用 "@"。--domain 应对齐面板中的产品/域名对象名。
 //
 // 构造：NewClient(account, apiKey, opts…)。
 package simply
