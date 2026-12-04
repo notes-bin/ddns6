@@ -103,7 +103,7 @@ type updateRecordBody struct {
 }
 
 // AddRecord 添加 DNS 记录。
-// source 为相对主机名；apex 时与 acme.sh 一致，使用 zone FQDN。
+// source 为相对主机名；apex 使用空字符串（Infomaniak API 约定）。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zone, err := c.findZone(ctx, record.Name, record.Zone)
 	if err != nil {
@@ -218,7 +218,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 }
 
 // findZone 解析 fulldomain 对应的 Infomaniak zone FQDN。
-// 优先使用 zoneHint；否则先试 /2/domains/{name}/zones，再按 ZoneCandidates 探测 records。
+// 优先校验 zoneHint；否则先试 /2/domains/{name}/zones，再按 ZoneCandidates 探测。
 func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (string, error) {
 	fulldomain = normalizeFQDN(fulldomain)
 	zoneHint = normalizeFQDN(zoneHint)
@@ -229,11 +229,13 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (str
 				return z, nil
 			}
 		}
-		c.zoneCache.Store(zoneHint, zoneHint)
-		if fulldomain != "" {
-			c.zoneCache.Store(fulldomain, zoneHint)
+		if c.zoneExists(ctx, zoneHint) {
+			c.zoneCache.Store(zoneHint, zoneHint)
+			if fulldomain != "" {
+				c.zoneCache.Store(fulldomain, zoneHint)
+			}
+			return zoneHint, nil
 		}
-		return zoneHint, nil
 	}
 
 	if fulldomain == "" {
@@ -298,11 +300,6 @@ func (c *Client) lookupZoneViaDomains(ctx context.Context, name string) (string,
 	if best != "" {
 		return best, nil
 	}
-	if len(zones) > 0 {
-		if fqdn := normalizeFQDN(zones[0].FQDN); fqdn != "" {
-			return fqdn, nil
-		}
-	}
 	return "", fmt.Errorf("zone not found in domains response for %s", name)
 }
 
@@ -359,19 +356,19 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 	return env.Data, nil
 }
 
-// recordSource 计算 Infomaniak 记录的相对 source（apex 为 zone 本身）。
+// recordSource 计算 Infomaniak 记录的相对 source（apex 为空字符串）。
 func recordSource(name, zone string) string {
 	name = normalizeFQDN(name)
 	zone = normalizeFQDN(zone)
 	if name == "" || name == zone {
-		return zone
+		return ""
 	}
 	if host, ok := strings.CutSuffix(name, "."+zone); ok {
 		return host
 	}
 	_, sub := domainutil.SplitDomain(name, zone)
 	if sub == "" || sub == "@" {
-		return zone
+		return ""
 	}
 	return sub
 }

@@ -23,6 +23,16 @@ func successJSON(t *testing.T, w http.ResponseWriter, data any) {
 	}
 }
 
+// respondZoneOK 响应 zoneExists 的 GET /2/zones/{zone}/records。
+func respondZoneOK(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
+	t.Helper()
+	if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/2/zones/") && strings.HasSuffix(r.URL.Path, "/records") {
+		successJSON(t, w, []dnsRecord{})
+		return true
+	}
+	return false
+}
+
 // TestClient_GetRecords 验证 GetRecords 解析、Bearer 认证与 Zone 回填。
 func TestClient_GetRecords(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,10 +137,13 @@ func TestClient_GetRecords_ZoneCandidates(t *testing.T) {
 	}
 }
 
-// TestClient_AddRecord 验证 AddRecord 发送 POST，apex source 为 zone。
+// TestClient_AddRecord 验证 AddRecord 发送 POST，apex source 为空字符串。
 func TestClient_AddRecord(t *testing.T) {
 	var gotBody createRecordBody
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if respondZoneOK(t, w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
 		}
@@ -155,8 +168,8 @@ func TestClient_AddRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if gotBody.Source != "example.com" {
-		t.Errorf("expected apex source example.com, got %q", gotBody.Source)
+	if gotBody.Source != "" {
+		t.Errorf("expected apex source empty, got %q", gotBody.Source)
 	}
 	if gotBody.Type != "AAAA" || gotBody.Target != "2001:db8::1" || gotBody.TTL != 600 {
 		t.Errorf("unexpected body: %+v", gotBody)
@@ -167,6 +180,9 @@ func TestClient_AddRecord(t *testing.T) {
 func TestClient_AddRecord_Subdomain(t *testing.T) {
 	var gotBody createRecordBody
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if respondZoneOK(t, w, r) {
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Fatalf("read body: %v", err)
@@ -194,6 +210,9 @@ func TestClient_AddRecord_Subdomain(t *testing.T) {
 func TestClient_ModifyRecord(t *testing.T) {
 	var gotBody updateRecordBody
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if respondZoneOK(t, w, r) {
+			return
+		}
 		if r.Method != http.MethodPut {
 			t.Errorf("expected PUT, got %s", r.Method)
 		}
@@ -226,6 +245,9 @@ func TestClient_ModifyRecord(t *testing.T) {
 // TestClient_DeleteRecord 验证 DeleteRecord 发送 DELETE。
 func TestClient_DeleteRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if respondZoneOK(t, w, r) {
+			return
+		}
 		if r.Method != http.MethodDelete {
 			t.Errorf("expected DELETE, got %s", r.Method)
 		}
@@ -263,6 +285,10 @@ func TestClient_APIError(t *testing.T) {
 
 	t.Run("result not success", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				successJSON(t, w, []dnsRecord{})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"result": "error"})
 		}))
 		defer server.Close()
@@ -282,7 +308,7 @@ func TestClient_APIError(t *testing.T) {
 
 // TestRecordSourceName 验证 source/name 互转辅助函数。
 func TestRecordSourceName(t *testing.T) {
-	if got := recordSource("example.com", "example.com"); got != "example.com" {
+	if got := recordSource("example.com", "example.com"); got != "" {
 		t.Errorf("apex source = %q", got)
 	}
 	if got := recordSource("www.example.com", "example.com"); got != "www" {
