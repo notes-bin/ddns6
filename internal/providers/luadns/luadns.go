@@ -1,16 +1,9 @@
-// Package luadns 实现 LuaDNS（luadns.com）的 ddns.DNSProvider。
+// Package luadns 实现 LuaDNS 的 ddns.DNSProvider。
 //
-// 认证：HTTP Basic（邮箱 + API Key），与 acme.sh dns_lua.sh 一致。
+// 认证为 HTTP Basic（邮箱 + API Key），基址 https://api.luadns.com/v1。
 //
-// API（https://api.luadns.com/v1）：
-//
-//	GET    /zones                              列出 zone（用于按名称查 zone ID）
-//	GET    /zones/{zoneID}/records             列出记录
-//	POST   /zones/{zoneID}/records             创建记录
-//	PUT    /zones/{zoneID}/records/{recordID}  修改记录
-//	DELETE /zones/{zoneID}/records/{recordID}  删除记录
-//
-// LuaDNS 记录名为带尾点的完整域名（如 www.example.com.），本包对外统一去掉尾点。
+// 经 GET /zones 解析 zone ID 并缓存；记录 CRUD 在 /zones/{id}/records。
+// API 侧记录名为带尾点的 FQDN；本包对外统一去掉尾点。
 //
 // 构造：NewClient(email, apiKey, opts…)。
 package luadns
