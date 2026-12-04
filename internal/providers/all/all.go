@@ -30,6 +30,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/ionos"
 	_ "github.com/notes-bin/ddns6/internal/providers/linode"
 	_ "github.com/notes-bin/ddns6/internal/providers/namecheap"
+	_ "github.com/notes-bin/ddns6/internal/providers/namecom"
 	_ "github.com/notes-bin/ddns6/internal/providers/namesilo"
 	_ "github.com/notes-bin/ddns6/internal/providers/netlify"
 	_ "github.com/notes-bin/ddns6/internal/providers/noip"

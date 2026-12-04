@@ -17,7 +17,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 36 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 37 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -47,6 +47,7 @@
 | `ionos` | `--prefix` `--secret` | `prefix` `secret` | 支持 | IONOS DNS - 需 --prefix 和 --secret |
 | `linode` | `--api-key` | `api_key` | 支持 | Linode (Akamai) DNS API v4 - 需 --api-key |
 | `namecheap` | `--api-key` `--username` `--client-ip` | `api_key` `username` `client_ip` | 支持 | Namecheap DNS - 需 --api-key、--username、--client-ip |
+| `namecom` | `--username` `--token` | `username` `token` | 支持 | Name.com DNS (API v4) - 需 --username 和 --token |
 | `namesilo` | `--api-key` | `api_key` | 支持 | NameSilo DNS - 需 --api-key |
 | `netlify` | `--token` | `token` | 支持 | Netlify DNS - 需 --token |
 | `noip` | `--username` `--password` | `username` `password` | 受限 | No-IP (classic DDNS) - 需 --username 和 --password |
