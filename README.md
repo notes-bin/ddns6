@@ -9,7 +9,7 @@
 
 ## 简介
 
-适合 PPPoE 重拨、家庭宽带等本机 IPv6 会变动的场景。Linux 通过 Netlink 监听地址变化；其他平台按间隔轮询。内置 33 家 DNS 运营商。
+适合 PPPoE 重拨、家庭宽带等本机 IPv6 会变动的场景。Linux 通过 Netlink 监听地址变化；其他平台按间隔轮询。内置 34 家 DNS 运营商。
 
 本工具只更新 AAAA（IPv6），不支持 A 记录或 IPv4。同步前会过滤 link-local / ULA 等非公网地址，只写入全局公网 IPv6。
 
@@ -19,13 +19,13 @@
 - 地址变化后 10 秒防抖；同步单飞，避免堆积；每次同步 `GetRecords`，记录被删可自动补回
 - 同根域名多子域合并为一次 `GetRecords`；同名多条记录全部成功后才更新本地缓存
 - 多源并发获取 IPv6（HTTP + DNS 拨号），取首个公网结果
-- 33 家运营商；一次可更新多个子域名
+- 34 家运营商；一次可更新多个子域名
 - 配置文件 Unix 权限 fail-closed（`0600`）；Docker 默认挂载配置、非 root
 - `check` / `list` / `records` / `clean`；可选 loopback Prometheus `--metrics-addr`
 
 ## 支持的 DNS 运营商
 
-内置 **33** 家，与 `ddns6 list` / `providerreg` 一致。常用示例：
+内置 **34** 家，与 `ddns6 list` / `providerreg` 一致。常用示例：
 
 | 类别 | CLI 名称（节选） |
 |------|------------------|
@@ -147,7 +147,7 @@ ddns6 check tencent --domain example.com --secret-id xxx --secret-key yyy
 
 | 文档 | 内容 |
 |------|------|
-| [DNS 运营商](docs/providers.md) | 33 家对照表、认证字段、配置示例 |
+| [DNS 运营商](docs/providers.md) | 34 家对照表、认证字段、配置示例 |
 | [部署与运维](docs/deployment.md) | 配置权限、systemd、Docker、日志、补全 |
 | [架构与运行原理](docs/architecture.md) | 触发、防抖、合并查询、IPv6 来源、metrics |
 | [开发指南](docs/development.md) | 构建、CI（govulncheck / lint / 覆盖率）、新增运营商 |
