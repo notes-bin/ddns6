@@ -51,6 +51,9 @@ func TestClient_ModifyRecord(t *testing.T) {
 // TestClient_DeleteRecord 验证 DeleteRecord 发送空 ipv6 清除记录。
 func TestClient_DeleteRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("clear") != "true" {
+			t.Errorf("expected clear=true, got %q", r.URL.Query().Get("clear"))
+		}
 		if r.URL.Query().Get("ipv6") != "" {
 			t.Errorf("expected empty ipv6, got %s", r.URL.Query().Get("ipv6"))
 		}

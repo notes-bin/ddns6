@@ -69,19 +69,19 @@ func WithHTTPClient(httpClient *http.Client) Option {
 // AddRecord 添加或更新 DNS 记录。
 // DuckDNS 无独立添加接口，调用 update 覆盖设置。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
-	return c.update(ctx, record.Name, record.Value)
+	return c.update(ctx, record.Name, record.Value, false)
 }
 
 // ModifyRecord 修改 DNS 记录。
 // DuckDNS 无独立修改接口，调用 update 覆盖设置。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
-	return c.update(ctx, record.Name, record.Value)
+	return c.update(ctx, record.Name, record.Value, false)
 }
 
 // DeleteRecord 删除 DNS 记录。
-// DuckDNS 不支持删除记录，通过更新为空 IP 来清除解析。
+// DuckDNS 须带 clear=true 才会清空记录；该参数会同时清除 IPv4 与 IPv6。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
-	return c.update(ctx, record.Name, "")
+	return c.update(ctx, record.Name, "", true)
 }
 
 // GetRecords 查询 DNS 记录。
@@ -97,7 +97,8 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 func (c *Client) ListsRemoteRecords() bool { return false }
 
 // update 执行 DuckDNS 更新请求（domains/token/ipv6 经 url.Values 编码）。
-func (c *Client) update(ctx context.Context, domain, ip string) error {
+// clear 为 true 时发送 clear=true，忽略 ip 并清空该域名的 A/AAAA。
+func (c *Client) update(ctx context.Context, domain, ip string, clear bool) error {
 	// 从 fulldomain 中提取 DuckDNS 域名（去掉 .duckdns.org 后缀）
 	domainName, ok := strings.CutSuffix(domain, ".duckdns.org")
 	if !ok {
@@ -112,7 +113,9 @@ func (c *Client) update(ctx context.Context, domain, ip string) error {
 	query := url.Values{}
 	query.Set("domains", domainName)
 	query.Set("token", c.token)
-	if ip != "" {
+	if clear {
+		query.Set("clear", "true")
+	} else if ip != "" {
 		query.Set("ipv6", ip)
 	}
 	// 设置 verbose 以获取明确的成功/失败响应
