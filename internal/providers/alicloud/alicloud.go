@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,55 +151,71 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, fmt.Errorf("failed to get root domain: %w", err)
 	}
 
-	params := map[string]string{
-		"Action":      "DescribeDomainRecords",
-		"DomainName":  domain,
-		"TypeKeyWord": recordType,
-	}
-	// 有明确的子域名时才传 RRKeyWord 过滤
-	// subDomain 为 "@" 表示根域名（getRootDomain 的兜底返回值），
-	// 此时不传 RRKeyWord 可获取该域名下所有记录
-	if subDomain != "@" {
-		params["RRKeyWord"] = subDomain
-	}
-
-	resp, err := c.makeRequest(ctx, params)
-	if err != nil {
-		return nil, err
-	}
-
-	var result struct {
-		DomainRecords struct {
-			Record []dnsRecord `json:"Record"`
-		} `json:"DomainRecords"`
-	}
-
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return nil, err
-	}
-
-	records := make([]ddns.RecordInfo, 0, len(result.DomainRecords.Record))
-	for _, r := range result.DomainRecords.Record {
-		// 客户端精确匹配 RR（API 的 RRKeyWord 是模糊匹配）
-		// subDomain 为 "@" 时跳过此过滤以展示所有记录
-		if subDomain != "@" && subDomain != "" && r.RR != subDomain {
-			continue
+	const (
+		pageSize = 500
+		maxPages = 1000
+	)
+	records := make([]ddns.RecordInfo, 0)
+	for page := 1; page <= maxPages; page++ {
+		params := map[string]string{
+			"Action":      "DescribeDomainRecords",
+			"DomainName":  domain,
+			"TypeKeyWord": recordType,
+			"PageNumber":  strconv.Itoa(page),
+			"PageSize":    strconv.Itoa(pageSize),
 		}
-		// 拼 FQDN；RR 为 "@" 或空时 Name 即为根域
-		recordName := domain
-		if r.RR != "" && r.RR != "@" {
-			recordName = r.RR + "." + domain
+		// 有明确的子域名时才传 RRKeyWord 过滤
+		// subDomain 为 "@" 表示根域名（getRootDomain 的兜底返回值），
+		// 此时不传 RRKeyWord 可获取该域名下所有记录
+		if subDomain != "@" {
+			params["RRKeyWord"] = subDomain
 		}
-		records = append(records, ddns.RecordInfo{
-			ID:    r.RecordID,
-			Name:  recordName,
-			Zone:  domain,
-			Type:  r.Type,
-			Value: r.Value,
-			TTL:   r.TTL,
-		})
+
+		resp, err := c.makeRequest(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+
+		var result struct {
+			TotalCount    int `json:"TotalCount"`
+			DomainRecords struct {
+				Record []dnsRecord `json:"Record"`
+			} `json:"DomainRecords"`
+		}
+		if err := json.Unmarshal(resp, &result); err != nil {
+			return nil, err
+		}
+
+		for _, r := range result.DomainRecords.Record {
+			// 客户端精确匹配 RR（API 的 RRKeyWord 是模糊匹配）
+			// subDomain 为 "@" 时跳过此过滤以展示所有记录
+			if subDomain != "@" && subDomain != "" && r.RR != subDomain {
+				continue
+			}
+			if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+				continue
+			}
+			recordName := domain
+			if r.RR != "" && r.RR != "@" {
+				recordName = r.RR + "." + domain
+			}
+			records = append(records, ddns.RecordInfo{
+				ID:    r.RecordID,
+				Name:  recordName,
+				Zone:  domain,
+				Type:  r.Type,
+				Value: r.Value,
+				TTL:   r.TTL,
+			})
+		}
+		if len(result.DomainRecords.Record) < pageSize {
+			return records, nil
+		}
+		if result.TotalCount > 0 && page*pageSize >= result.TotalCount {
+			return records, nil
+		}
 	}
-	return records, nil
+	return nil, fmt.Errorf("alicloud: pagination exceeded maxPages=%d for %s", maxPages, domain)
 }
 
 // getDomainRecord 查询单条 DNS 记录详情。
@@ -239,25 +256,15 @@ func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (st
 			"DomainName": h,
 		}
 
-		resp, err := c.makeRequest(ctx, params)
+		_, err := c.makeRequest(ctx, params)
 		if err != nil {
-			continue
+			if isAliyunDomainMissing(err) {
+				continue
+			}
+			return "", "", err
 		}
 
-		var result struct {
-			TotalCount int `json:"TotalCount"`
-		}
-		if err := json.Unmarshal(resp, &result); err != nil {
-			continue
-		}
-
-		// TotalCount > 0 表示域名存在且有 DNS 记录，确认是有效根域名
-		// TotalCount == 0 可能是域名不存在，或是存在但无记录
-		// 无法区分两者，保守起见继续探测更深的域名段
-		if result.TotalCount == 0 {
-			continue
-		}
-
+		// 请求成功即表示该域名在账户中（含 TotalCount==0 的空 zone）
 		subDomain := strings.Join(parts[:i+1], ".")
 		slog.Info("Alibaba root domain found", "module", "alicloud", "root", h, "subdomain", subDomain)
 		return h, subDomain, nil
@@ -265,6 +272,18 @@ func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (st
 
 	// 兜底：完整域名即为根域名，使用 @ 表示记录主机名
 	return domain, "@", nil
+}
+
+// isAliyunDomainMissing 判断探测失败是否仅为「域名不在账户中」。
+func isAliyunDomainMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invaliddomainname") ||
+		strings.Contains(msg, "domain not exist") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "domainrecordnotbelongtouser")
 }
 
 // makeRequest 根据 signVersion 选择签名方式发起认证请求。
