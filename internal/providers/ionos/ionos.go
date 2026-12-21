@@ -168,7 +168,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(z.Records))
 	for _, r := range z.Records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		result = append(result, ddns.RecordInfo{
