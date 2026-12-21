@@ -37,7 +37,7 @@
 | `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | DNSimple - 需 --oauth-token |
 | `dnspod` | `--login-token` | `login_token` | 支持 | DNSPod (legacy API) - 需 --login-token |
 | `dpi` | `--login-token` | `login_token` | 支持 | DNSPod.com 国际版 - 需 --login-token (ID,Key) |
-| `dreamhost` | `--api-key` | `api_key` | 支持 | DreamHost - 需 --api-key |
+| `dreamhost` | `--api-key` | `api_key` | 支持 | DreamHost - 需 --api-key（v1 Bearer，dns:read/dns:write） |
 | `duckdns` | `--token` | `token` | 受限 | DuckDNS (free DDNS) - 需 --token |
 | `dynv6` | `--token` | `token` | 支持 | Dynv6 (free IPv6 DDNS) - 需 --token |
 | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | Exoscale - 需 --api-key 和 --secret-key |
