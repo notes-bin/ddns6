@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -281,12 +282,7 @@ func resourceValues(set resourceRecordSet) []string {
 }
 
 func containsValue(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func replaceValue(values []string, oldValue, newValue string) []string {

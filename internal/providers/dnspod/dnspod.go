@@ -200,7 +200,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	const pageSize = 100
 	const maxPages = 1000
 	var all []dnspodRecord
-	for page := 0; page < maxPages; page++ {
+	for page := range maxPages {
 		pageParams := params.Clone()
 		pageParams.Set("offset", strconv.Itoa(page*pageSize))
 		pageParams.Set("length", strconv.Itoa(pageSize))

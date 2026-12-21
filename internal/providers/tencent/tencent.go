@@ -476,7 +476,7 @@ func (ds *DNSPod) describeRecords(ctx context.Context, domain, subDomain string)
 	const pageSize = 3000
 	const maxPages = 1000
 	var recordList []dnsRecord
-	for page := 0; page < maxPages; page++ {
+	for page := range maxPages {
 		payload := map[string]any{"Domain": domain, "Limit": pageSize, "Offset": page * pageSize}
 		slog.Debug("DescribeRecordList payload", "module", "tencent", "json", fmt.Sprintf("%v", payload))
 		var response struct {
@@ -518,7 +518,7 @@ func (ds *DNSPod) getDomainList(ctx context.Context) ([]domainListItem, error) {
 	const pageSize = 3000
 	const maxPages = 1000
 	var all []domainListItem
-	for page := 0; page < maxPages; page++ {
+	for page := range maxPages {
 		payload := map[string]any{
 			"Type":   "ALL",
 			"Limit":  pageSize,

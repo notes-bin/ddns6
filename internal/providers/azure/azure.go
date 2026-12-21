@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -392,12 +393,7 @@ func azureValues(rs recordSet, recordType string) []string {
 }
 
 func containsAzure(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func replaceAzure(values []string, oldValue, newValue string) []string {

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -249,12 +250,7 @@ func (c *Client) mutate(ctx context.Context, info ddns.RecordInfo, action string
 }
 
 func containsStr(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func replaceStr(values []string, oldValue, newValue string) []string {

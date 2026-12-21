@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -218,12 +219,7 @@ func (c *Client) getRRSet(ctx context.Context, zone, rrName, recordType string) 
 }
 
 func containsGandi(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func replaceGandi(values []string, oldValue, newValue string) []string {

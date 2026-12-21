@@ -312,7 +312,7 @@ func TestClient_GetRecords_Pagination(t *testing.T) {
 		if r.URL.RawQuery == "" {
 			var b strings.Builder
 			b.WriteString(`{"total_count":101,"records":[`)
-			for i := 0; i < 100; i++ {
+			for i := range 100 {
 				if i > 0 {
 					b.WriteByte(',')
 				}
@@ -357,7 +357,7 @@ func TestClient_GetRecords_VPS2FullZone(t *testing.T) {
 		calls++
 		var b strings.Builder
 		b.WriteString(`{"records":[`)
-		for i := 0; i < 101; i++ {
+		for i := range 101 {
 			if i > 0 {
 				b.WriteByte(',')
 			}

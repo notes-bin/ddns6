@@ -13,7 +13,7 @@ func LinkRel(h http.Header, rel string) string {
 	}
 	want := strings.ToLower(rel)
 	for _, line := range h.Values("Link") {
-		for _, part := range strings.Split(line, ",") {
+		for part := range strings.SplitSeq(line, ",") {
 			part = strings.TrimSpace(part)
 			if part == "" {
 				continue
@@ -30,7 +30,7 @@ func LinkRel(h http.Header, rel string) string {
 			if target == "" {
 				continue
 			}
-			for _, p := range strings.Split(params, ";") {
+			for p := range strings.SplitSeq(params, ";") {
 				p = strings.TrimSpace(p)
 				key, val, found := strings.Cut(p, "=")
 				if !found || !strings.EqualFold(strings.TrimSpace(key), "rel") {
