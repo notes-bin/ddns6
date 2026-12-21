@@ -252,7 +252,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if err := json.Unmarshal(detail, &item); err != nil {
 			return nil, fmt.Errorf("failed to decode record %s: %w", id, err)
 		}
-		if recordType != "" && item.FieldType != recordType {
+		if recordType != "" && !strings.EqualFold(item.FieldType, recordType) {
 			continue
 		}
 		name := zone
