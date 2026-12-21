@@ -245,6 +245,15 @@ func TestClient_APIError(t *testing.T) {
 	}
 }
 
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient("token", WithHTTPClient(hc))
+	if c.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}
+
 // TestParseRecordValue 验证按类型解析 Arvan value，含空值、非法 JSON 与未知类型。
 func TestParseRecordValue(t *testing.T) {
 	tests := []struct {

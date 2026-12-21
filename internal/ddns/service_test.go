@@ -40,10 +40,23 @@ func TestDefaultIPv6Fetchers(t *testing.T) {
 	}
 }
 
-// TestPlatformTriggerMode 验证非 Linux 平台触发模式描述。
+// TestPlatformTriggerMode 验证当前平台触发模式描述非空。
 func TestPlatformTriggerMode(t *testing.T) {
 	if got := platformTriggerMode(); got == "" {
 		t.Error("platformTriggerMode 不应返回空串")
+	}
+}
+
+// TestNormalizeInterval 验证非法间隔回退默认值。
+func TestNormalizeInterval(t *testing.T) {
+	if got := normalizeInterval(0); got != DefaultInterval {
+		t.Fatalf("0 -> %v, want %v", got, DefaultInterval)
+	}
+	if got := normalizeInterval(-time.Second); got != DefaultInterval {
+		t.Fatalf("负值 -> %v, want %v", got, DefaultInterval)
+	}
+	if got := normalizeInterval(30 * time.Second); got != 30*time.Second {
+		t.Fatalf("正值被改写: %v", got)
 	}
 }
 

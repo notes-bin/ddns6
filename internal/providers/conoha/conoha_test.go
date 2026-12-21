@@ -414,3 +414,12 @@ func TestAPIError_Error(t *testing.T) {
 		t.Fatalf("Error() = %q", got)
 	}
 }
+
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient("user", "pass", "tenant", "http://identity.example/v2.0", WithHTTPClient(hc))
+	if c.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}

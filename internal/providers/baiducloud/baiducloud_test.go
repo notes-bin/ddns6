@@ -163,3 +163,12 @@ func TestClient_DeleteRecord(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient("ak", "sk", WithHTTPClient(hc))
+	if c.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}
