@@ -152,43 +152,54 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 // fulldomain 已是配置根域，整段作为注册 domain，不经 SplitDomain 取末两段。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
+	const (
+		perPage  = 200
+		maxPages = 1000
+	)
+	result := make([]ddns.RecordInfo, 0)
+	for page := 1; page <= maxPages; page++ {
+		reqURL := fmt.Sprintf("%s/domains/%s/records?per_page=%d&page=%d", c.baseURL, url.PathEscape(domain), perPage, page)
+		slog.Debug("querying DigitalOcean DNS records", "module", "digitalocean", "domain", domain, "type", recordType, "page", page)
 
-	url := fmt.Sprintf("%s/domains/%s/records?per_page=200", c.baseURL, url.PathEscape(domain))
-	slog.Debug("querying DigitalOcean DNS records", "module", "digitalocean", "domain", domain, "type", recordType)
-
-	respBody, err := c.doRequest(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var apiResult struct {
-		DomainRecords []domainRecord `json:"domain_records"`
-	}
-	if err := json.Unmarshal(respBody, &apiResult); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(apiResult.DomainRecords))
-	for _, r := range apiResult.DomainRecords {
-		if recordType != "" && r.Type != recordType {
-			continue
+		respBody, err := c.doRequest(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			return nil, err
 		}
 
-		// 构建完整记录名（含根域名），确保后续 DeleteRecord 能正确提取根域名
-		recordName := domain
-		if r.Name != "@" && r.Name != "" {
-			recordName = r.Name + "." + domain
+		var apiResult struct {
+			DomainRecords []domainRecord `json:"domain_records"`
+			Links         struct {
+				Pages struct {
+					Next string `json:"next"`
+				} `json:"pages"`
+			} `json:"links"`
 		}
-		result = append(result, ddns.RecordInfo{
-			ID:    fmt.Sprintf("%d", r.ID),
-			Name:  recordName,
-			Zone:  domain,
-			Type:  r.Type,
-			Value: r.Data,
-			TTL:   r.TTL,
-		})
+		if err := json.Unmarshal(respBody, &apiResult); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
+
+		for _, r := range apiResult.DomainRecords {
+			if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+				continue
+			}
+			recordName := domain
+			if r.Name != "@" && r.Name != "" {
+				recordName = r.Name + "." + domain
+			}
+			result = append(result, ddns.RecordInfo{
+				ID:    fmt.Sprintf("%d", r.ID),
+				Name:  recordName,
+				Zone:  domain,
+				Type:  r.Type,
+				Value: r.Data,
+				TTL:   r.TTL,
+			})
+		}
+		if apiResult.Links.Pages.Next == "" {
+			return result, nil
+		}
 	}
-	return result, nil
+	return nil, fmt.Errorf("digitalocean: pagination exceeded maxPages=%d for %s", maxPages, domain)
 }
 
 // setAuth 设置 Bearer Token 认证头
