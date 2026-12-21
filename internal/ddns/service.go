@@ -88,6 +88,16 @@ func DefaultIPv6Fetchers() []ipaddr.IPv6Fetcher {
 //   - 先取消正在进行的操作，再等待进行中的同步完成（最多 5 秒）
 //   - 然后返回 nil
 func RunService(domains []*Domain, p DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
+	return RunServiceContext(context.Background(), domains, p, interval, fetchers, iface, metricsAddr)
+}
+
+// RunServiceContext 与 RunService 相同，但继承调用方 context（如 CLI 的 SIGINT 取消）。
+//
+// 仍额外监听 SIGINT/SIGTERM，便于库调用方直接传入 Background。
+func RunServiceContext(ctx context.Context, domains []*Domain, p DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	slog.Info("starting DDNS update service",
 		"module", "ddns",
 		"domain_count", len(domains),
@@ -95,8 +105,8 @@ func RunService(domains []*Domain, p DNSProvider, interval time.Duration, fetche
 		"interface", iface,
 		"metrics_addr", metricsAddr)
 
-	// 可取消 context：SIGINT/SIGTERM 时取消并传播到进行中的获取与同步
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 可取消 context：父 ctx 或 SIGINT/SIGTERM 时取消并传播到进行中的获取与同步
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runService(ctx, domains, p, interval, fetchers, iface, metricsAddr)
 }
@@ -105,13 +115,13 @@ func RunService(domains []*Domain, p DNSProvider, interval time.Duration, fetche
 func runService(ctx context.Context, domains []*Domain, p DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
 	interval = normalizeInterval(interval)
 
-	// metrics 使用可独立取消的子 context，确保早期 return 也能收束 goroutine。
+	// metrics 使用可独立取消的子 context。defer 为 LIFO：必须先 Wait 后 cancel，
+	// 因此把 cancel+Wait 放在同一个 defer 里，保证早期 return 也能收束 goroutine。
 	metricsCtx, metricsCancel := context.WithCancel(ctx)
-	defer metricsCancel()
-
 	var metricsWG sync.WaitGroup
 	if metricsAddr != "" {
 		if err := metrics.ValidateListenAddr(metricsAddr); err != nil {
+			metricsCancel()
 			return fmt.Errorf("invalid metrics addr: %w", err)
 		}
 		metricsWG.Go(func() {
@@ -120,7 +130,10 @@ func runService(ctx context.Context, domains []*Domain, p DNSProvider, interval 
 			}
 		})
 	}
-	defer metricsWG.Wait()
+	defer func() {
+		metricsCancel()
+		metricsWG.Wait()
+	}()
 
 	// 启动时立即做一次完整同步，避免等待首次 Netlink 事件或轮询周期
 	slog.Info("performing initial IPv6 address fetch", "module", "ddns")
@@ -131,6 +144,9 @@ func runService(ctx context.Context, domains []*Domain, p DNSProvider, interval 
 		return fmt.Errorf("initial ipv6 fetch failed: %w", err)
 	}
 	metrics.IncIPv6Fetch(true)
+	if !ipaddr.IsPublicIPv6(ip) {
+		return fmt.Errorf("initial ipv6 fetch returned non-public address: %s", ip)
+	}
 	slog.Info("initial IPv6 address obtained", "module", "ddns", "ipv6", ip.String())
 
 	// 首次同步 fail-fast：任一子域名失败则终止启动
@@ -221,6 +237,11 @@ func runTriggeredSync(ctx context.Context, domains []*Domain, p DNSProvider, fet
 		return
 	}
 	metrics.IncIPv6Fetch(true)
+	if !ipaddr.IsPublicIPv6(ip) {
+		slog.ErrorContext(ctx, "triggered ipv6 fetch returned non-public address",
+			"module", "ddns", "sync_id", syncID, "ipv6", ip.String())
+		return
+	}
 
 	if err := syncAllDomains(ctx, domains, ip, p, false); err != nil {
 		metrics.IncSync(false)

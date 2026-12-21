@@ -59,7 +59,8 @@ func applyDNSRecords(ctx context.Context, d *Domain, p DNSProvider, addr net.IP,
 
 	matched := make([]RecordInfo, 0)
 	for _, r := range records {
-		if RecordNameMatches(r.Name, fqdn, d.SubDomain) && r.Type == d.Type {
+		// DNS 类型大小写不敏感：部分 API 返回 aaaa，编排层 Type 固定为 AAAA
+		if RecordNameMatches(r.Name, fqdn, d.SubDomain) && strings.EqualFold(r.Type, d.Type) {
 			matched = append(matched, r)
 		}
 	}
@@ -162,7 +163,10 @@ func ipv6Equal(a net.IP, b string) bool {
 //   - 仅子域名标签（www、@）
 //   - 根域名返回空字符串或 "@"
 func RecordNameMatches(rName, fqdn, subDomain string) bool {
-	name := strings.TrimSuffix(rName, ".")
+	// DNS 名大小写不敏感；比较前统一小写并去掉尾点
+	name := strings.ToLower(strings.TrimSuffix(rName, "."))
+	fqdn = strings.ToLower(strings.TrimSuffix(fqdn, "."))
+	subDomain = strings.ToLower(subDomain)
 
 	if name == fqdn {
 		return true

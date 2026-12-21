@@ -61,7 +61,7 @@ func CollectMatchingRecords(ctx context.Context, p DNSProvider, domains []*Domai
 				}
 			}
 
-			if recordType != "" && r.Type != recordType {
+			if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 				continue
 			}
 

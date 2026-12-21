@@ -24,6 +24,8 @@ func TestRecordNameMatches(t *testing.T) {
 		{name: "根域名空字符串", record: "", fqdn: "example.com", subdomain: "@", want: true},
 		{name: "不匹配", record: "api", fqdn: "www.example.com", subdomain: "www", want: false},
 		{name: "根域名带点号", record: "example.com.", fqdn: "example.com", subdomain: "@", want: true},
+		{name: "大小写不敏感完整域名", record: "WWW.Example.COM", fqdn: "www.example.com", subdomain: "www", want: true},
+		{name: "大小写不敏感子域标签", record: "WWW", fqdn: "www.example.com", subdomain: "www", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,6 +157,28 @@ func TestSyncDNSRecord_NoRecord_AddNew(t *testing.T) {
 		t.Fatalf("syncDNSRecord 不应返回错误: %v", err)
 	}
 
+	if d.addr == nil || d.addr.String() != "2001:db8::1" {
+		t.Errorf("Addr 应更新为 2001:db8::1, 得到 %v", d.addr)
+	}
+}
+
+// TestSyncDNSRecord_LowercaseType 验证 API 返回 aaaa 时仍能匹配 Domain.Type=AAAA，避免误 Add。
+func TestSyncDNSRecord_LowercaseType(t *testing.T) {
+	ctx := t.Context()
+	d := &Domain{Domain: "example.com", SubDomain: "www", Type: "AAAA", TTL: 600}
+	addr := net.ParseIP("2001:db8::1")
+	m := &mockProvider{
+		records: []RecordInfo{
+			{ID: "1", Name: "WWW.Example.COM", Zone: "example.com", Type: "aaaa", Value: "2001:db8::1", TTL: 600},
+		},
+	}
+
+	if err := syncDNSRecord(ctx, d, m, addr); err != nil {
+		t.Fatalf("syncDNSRecord 不应返回错误: %v", err)
+	}
+	if m.addCalls != 0 {
+		t.Fatalf("lowercase aaaa 应匹配已有记录，不应 Add, addCalls=%d", m.addCalls)
+	}
 	if d.addr == nil || d.addr.String() != "2001:db8::1" {
 		t.Errorf("Addr 应更新为 2001:db8::1, 得到 %v", d.addr)
 	}
