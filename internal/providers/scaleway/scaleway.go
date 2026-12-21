@@ -256,8 +256,6 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if err != nil {
 		return nil, err
 	}
-	recordType = cmp.Or(recordType, "AAAA")
-
 	slog.Debug("querying Scaleway DNS records", "module", "scaleway", "zone", zone, "type", recordType)
 	records, err := c.listRecords(ctx, zone, recordType)
 	if err != nil {
@@ -266,7 +264,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(records))
 	for _, r := range records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		recordName := zone
@@ -293,8 +291,11 @@ func (c *Client) listRecords(ctx context.Context, zone, recordType string) ([]dn
 		if page > maxPages {
 			return nil, fmt.Errorf("scaleway records pagination exceeded %d pages for zone %s", maxPages, zone)
 		}
-		path := fmt.Sprintf("/dns-zones/%s/records?type=%s&page=%d&page_size=%d",
-			url.PathEscape(zone), url.QueryEscape(recordType), page, pageSize)
+		path := fmt.Sprintf("/dns-zones/%s/records?page=%d&page_size=%d",
+			url.PathEscape(zone), page, pageSize)
+		if recordType != "" {
+			path += "&type=" + url.QueryEscape(recordType)
+		}
 		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
 		if err != nil {
 			return nil, err
