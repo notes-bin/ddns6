@@ -189,7 +189,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(reply.Reply.Records))
 	for _, r := range reply.Reply.Records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		name := zone
@@ -221,26 +221,38 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zon
 		return root, sub, nil
 	}
 
-	params := url.Values{
-		"version": {"1"},
-		"type":    {"xml"},
-		"key":     {c.apiKey},
-	}
-	body, err := c.fetch(ctx, "listDomains", params)
-	if err != nil {
-		return "", "", err
-	}
+	const pageSize = 100
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		params := url.Values{
+			"version":  {"1"},
+			"type":     {"xml"},
+			"key":      {c.apiKey},
+			"page":     {strconv.Itoa(page)},
+			"pageSize": {strconv.Itoa(pageSize)},
+		}
+		body, err := c.fetch(ctx, "listDomains", params)
+		if err != nil {
+			return "", "", err
+		}
 
-	var reply listDomainsReply
-	if err := xml.Unmarshal(body, &reply); err != nil {
-		return "", "", fmt.Errorf("failed to decode namesilo listdomains: %w", err)
-	}
-	if reply.Reply.Code != 300 {
-		return "", "", fmt.Errorf("namesilo listdomains failed: code %d, detail: %s", reply.Reply.Code, reply.Reply.Detail)
-	}
+		var reply listDomainsReply
+		if err := xml.Unmarshal(body, &reply); err != nil {
+			return "", "", fmt.Errorf("failed to decode namesilo listdomains: %w", err)
+		}
+		if reply.Reply.Code != 300 {
+			return "", "", fmt.Errorf("namesilo listdomains failed: code %d, detail: %s", reply.Reply.Code, reply.Reply.Detail)
+		}
 
-	for _, d := range reply.Reply.Domains.Domain {
-		c.zoneCache.Store(strings.ToLower(strings.TrimSuffix(d, ".")), struct{}{})
+		for _, d := range reply.Reply.Domains.Domain {
+			c.zoneCache.Store(strings.ToLower(strings.TrimSuffix(d, ".")), struct{}{})
+		}
+		if len(reply.Reply.Domains.Domain) < pageSize {
+			break
+		}
+		if page == maxPages {
+			return "", "", fmt.Errorf("namesilo: listdomains pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
 	if _, ok := c.zoneCache.Load(rootKey); ok {
