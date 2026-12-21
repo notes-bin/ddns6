@@ -28,6 +28,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/internal/providerkit"
 	"github.com/notes-bin/ddns6/pkg/domainutil"
 )
 
@@ -164,6 +165,9 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	path := rrsetPath(zone, fqdn, record.Type)
 
 	oldValue := record.ValueFromID()
+	if oldValue == "" {
+		return fmt.Errorf("ns1 delete requires record ID or value")
+	}
 	remaining, err := c.remainingAnswers(ctx, path, oldValue)
 	if err != nil {
 		return err
@@ -200,16 +204,15 @@ func (c *Client) getRRSet(ctx context.Context, path string) (rrsetData, error) {
 	return rr, nil
 }
 
-// remainingAnswers 读取 RRset 并返回去掉 oldValue 后剩余的 answers；
-// RRset 不存在或 oldValue 为空时返回空 answers（由调用方删除整个 RRset）。
+// remainingAnswers 读取 RRset 并返回去掉 oldValue 后剩余的 answers。
+// RRset 不存在时返回空 answers；oldValue 为空视为调用错误，避免误删整个 RRset。
 func (c *Client) remainingAnswers(ctx context.Context, path, oldValue string) (rrsetData, error) {
 	rr, err := c.getRRSet(ctx, path)
 	if err != nil {
 		return rr, err
 	}
 	if oldValue == "" {
-		rr.Answers = nil
-		return rr, nil
+		return rr, fmt.Errorf("ns1 remainingAnswers requires oldValue")
 	}
 	kept := rr.Answers[:0]
 	for _, a := range rr.Answers {
@@ -264,7 +267,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(zd.Records))
 	for _, r := range zd.Records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		name := strings.TrimSuffix(strings.ToLower(r.Domain), ".")
@@ -303,19 +306,15 @@ func (c *Client) resolve(ctx context.Context, name, zoneHint string) (zone, fqdn
 func (c *Client) findZone(ctx context.Context, fulldomain string) (*zoneData, error) {
 	fulldomain = strings.ToLower(strings.TrimSuffix(fulldomain, "."))
 	for _, candidate := range domainutil.ZoneCandidates(fulldomain) {
-		body, err := c.doRequest(ctx, http.MethodGet, "/zones/"+url.PathEscape(candidate), nil)
+		zd, err := c.getZone(ctx, candidate)
 		if err != nil {
 			if isNotFound(err) {
 				continue
 			}
 			return nil, err
 		}
-		var zd zoneData
-		if err := json.Unmarshal(body, &zd); err != nil {
-			return nil, fmt.Errorf("failed to decode ns1 zone: %w", err)
-		}
 		zd.Zone = cmp.Or(zd.Zone, candidate)
-		return &zd, nil
+		return zd, nil
 	}
 	return nil, fmt.Errorf("ns1 zone not found for %s", fulldomain)
 }
@@ -354,17 +353,76 @@ func buildPayload(zone, fqdn, recordType string, ttl int, answers []map[string]a
 	return b
 }
 
+// getZone 拉取 zone 及其记录，跟随 Link rel=next（NS1 约每 2500 条分页）。
+func (c *Client) getZone(ctx context.Context, candidate string) (*zoneData, error) {
+	reqURL := c.baseURL + "/zones/" + url.PathEscape(candidate)
+	var all zoneData
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		body, hdr, err := c.doRequestURL(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		var zd zoneData
+		if err := json.Unmarshal(body, &zd); err != nil {
+			return nil, fmt.Errorf("failed to decode ns1 zone: %w", err)
+		}
+		if page == 1 {
+			all = zd
+		} else {
+			all.Records = append(all.Records, zd.Records...)
+		}
+		next := providerkit.LinkRel(hdr, "next")
+		if next == "" {
+			return &all, nil
+		}
+		abs, err := sameHostURL(c.baseURL, reqURL, next)
+		if err != nil {
+			return nil, err
+		}
+		reqURL = abs
+	}
+	return nil, fmt.Errorf("ns1: zone pagination exceeded maxPages=%d", maxPages)
+}
+
+// sameHostURL 将 next 解析为绝对 URL，并要求与 API 基址同主机，避免跟随外链。
+func sameHostURL(baseURL, current, next string) (string, error) {
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("ns1 base url: %w", err)
+	}
+	cur, err := url.Parse(current)
+	if err != nil {
+		return "", fmt.Errorf("ns1 current url: %w", err)
+	}
+	ref, err := url.Parse(next)
+	if err != nil {
+		return "", fmt.Errorf("ns1 next link: %w", err)
+	}
+	abs := cur.ResolveReference(ref)
+	if !strings.EqualFold(abs.Host, base.Host) {
+		return "", fmt.Errorf("ns1 pagination next host %q differs from api host %q", abs.Host, base.Host)
+	}
+	return abs.String(), nil
+}
+
 // doRequest 执行带 X-NSONE-Key 认证的 HTTP 请求，检查 2xx 并返回响应体。
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	respBody, _, err := c.doRequestURL(ctx, method, c.baseURL+path, body)
+	return respBody, err
+}
+
+// doRequestURL 对绝对 URL 发请求并返回响应体与响应头。
+func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body []byte) ([]byte, http.Header, error) {
 	var req *http.Request
 	var err error
 	if body != nil {
-		req, err = http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+		req, err = http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(body))
 	} else {
-		req, err = http.NewRequestWithContext(ctx, method, c.baseURL+path, nil)
+		req, err = http.NewRequestWithContext(ctx, method, reqURL, nil)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("X-NSONE-Key", c.apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -374,16 +432,16 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ns1 api request failed: %w", err)
+		return nil, nil, fmt.Errorf("ns1 api request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := httputil.ReadBody(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read ns1 response: %w", err)
+		return nil, nil, fmt.Errorf("failed to read ns1 response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &httpStatusError{status: resp.StatusCode, body: string(respBody)}
+		return nil, nil, &httpStatusError{status: resp.StatusCode, body: string(respBody)}
 	}
-	return respBody, nil
+	return respBody, resp.Header, nil
 }

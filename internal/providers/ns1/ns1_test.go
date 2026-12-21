@@ -2,6 +2,7 @@ package ns1
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -308,6 +309,46 @@ func TestClient_DeleteRecord(t *testing.T) {
 			t.Fatalf("expected nil for missing rrset, got %v", err)
 		}
 	})
+}
+
+// TestClient_DeleteRecord_EmptyValue 验证缺少 ID/值时拒绝删除，避免清空整个 RRset。
+func TestClient_DeleteRecord_EmptyValue(t *testing.T) {
+	client := NewClient("test-key")
+	err := client.DeleteRecord(t.Context(), ddns.RecordInfo{
+		Name: "www.example.com", Zone: "example.com", Type: "AAAA",
+	})
+	if err == nil {
+		t.Fatal("空 ID/值的 Delete 应失败")
+	}
+}
+
+// TestClient_GetRecords_Pagination 验证 zone 记录跟随 Link rel=next。
+func TestClient_GetRecords_Pagination(t *testing.T) {
+	server := newTestServer(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		if r.URL.Path != "/v1/zones/example.com" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("after") == "" {
+			w.Header().Set("Link", fmt.Sprintf(`<%s/v1/zones/example.com?after=page2>; rel="next"`, "http://"+r.Host))
+			_, _ = w.Write([]byte(`{"zone":"example.com","records":[
+				{"domain":"www.example.com","type":"AAAA","ttl":300,"short_answers":["2001:db8::1"]}
+			]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"zone":"example.com","records":[
+			{"domain":"api.example.com","type":"AAAA","ttl":300,"short_answers":["2001:db8::2"]}
+		]}`))
+	})
+	defer server.Close()
+
+	records, err := newClient(server).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %+v", records)
+	}
 }
 
 // TestClient_WriteWithoutZoneHint 验证 Zone 为空时先探测 zone 再写入。
