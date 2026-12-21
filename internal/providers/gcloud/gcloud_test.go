@@ -43,9 +43,16 @@ func defaultHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// TestClient_GetRecords 验证 GetRecords 解析 rrsets。
+// TestClient_GetRecords 验证 GetRecords 解析 rrsets，且整区列举不单独发送 type。
 func TestClient_GetRecords(t *testing.T) {
-	client := newTestClient(t, defaultHandler)
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/rrsets") {
+			if r.URL.Query().Get("type") != "" && r.URL.Query().Get("name") == "" {
+				t.Errorf("list rrsets must not send type without name, query=%s", r.URL.RawQuery)
+			}
+		}
+		defaultHandler(w, r)
+	})
 	records, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

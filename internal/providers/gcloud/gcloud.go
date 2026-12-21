@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
@@ -35,6 +36,7 @@ type Client struct {
 	token      string
 	baseURL    string
 	httpClient *http.Client
+	mu         sync.Mutex // 串行化 RRset 读改写
 }
 
 // Option 客户端配置选项。
@@ -77,7 +79,8 @@ type managedZone struct {
 
 // zoneList 为托管区域列表响应。
 type zoneList struct {
-	ManagedZones []managedZone `json:"managedZones"`
+	ManagedZones  []managedZone `json:"managedZones"`
+	NextPageToken string        `json:"nextPageToken"`
 }
 
 // rrSet 表示 Resource Record Set。
@@ -96,43 +99,36 @@ type changeRequest struct {
 
 // AddRecord 添加 DNS 记录。
 func (c *Client) AddRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.applyChange(ctx, info, "add")
+	return c.mutate(ctx, info, "add")
 }
 
 // ModifyRecord 修改 DNS 记录（单次 Change：deletions + additions）。
 func (c *Client) ModifyRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.applyChange(ctx, info, "replace")
+	return c.mutate(ctx, info, "replace")
 }
 
 // DeleteRecord 删除 DNS 记录。
 func (c *Client) DeleteRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.applyChange(ctx, info, "delete")
+	return c.mutate(ctx, info, "delete")
 }
 
-// GetRecords 查询 DNS 记录（列出 managed zone 下指定类型的全部 rrset）。
+// GetRecords 查询 DNS 记录（分页列出 managed zone 下指定类型的全部 rrset）。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zone, _, zoneDNS, err := c.resolve(ctx, fulldomain, "")
 	if err != nil {
 		return nil, err
 	}
-	recordType = cmp.Or(recordType, "AAAA")
-	path := fmt.Sprintf("/projects/%s/managedZones/%s/rrsets", url.PathEscape(c.project), url.PathEscape(zone))
-	q := url.Values{"type": {recordType}}
-	body, err := c.doRequest(ctx, http.MethodGet, path, q, nil)
+	// list 的 type 必须与 name 成对出现；整区列举时省略 type，再在客户端过滤。
+	// 空 recordType 表示列出全部类型。
+	sets, err := c.listRRSets(ctx, zone, "", "")
 	if err != nil {
-		if isNotFound(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	var resp struct {
-		Rrsets []rrSet `json:"rrsets"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode cloud dns rrsets: %w", err)
-	}
-	result := make([]ddns.RecordInfo, 0, len(resp.Rrsets))
-	for _, set := range resp.Rrsets {
+	result := make([]ddns.RecordInfo, 0, len(sets))
+	for _, set := range sets {
+		if recordType != "" && !strings.EqualFold(set.Type, recordType) {
+			continue
+		}
 		for _, v := range set.Rrdatas {
 			result = append(result, ddns.RecordInfo{
 				ID:    set.Name + "|" + set.Type + "|" + v,
@@ -147,32 +143,100 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return result, nil
 }
 
-// applyChange 提交 additions / deletions / replace（原子删+增）变更。
-func (c *Client) applyChange(ctx context.Context, info ddns.RecordInfo, action string) error {
+// listRRSets 跟随 nextPageToken 拉全 rrset。
+func (c *Client) listRRSets(ctx context.Context, zone, name, recordType string) ([]rrSet, error) {
+	path := fmt.Sprintf("/projects/%s/managedZones/%s/rrsets", url.PathEscape(c.project), url.PathEscape(zone))
+	q := url.Values{}
+	if name != "" {
+		q.Set("name", name)
+		// 官方要求 type 必须与 name 同时出现
+		if recordType != "" {
+			q.Set("type", recordType)
+		}
+	}
+	var all []rrSet
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		body, err := c.doRequest(ctx, http.MethodGet, path, q, nil)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Rrsets        []rrSet `json:"rrsets"`
+			NextPageToken string  `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			return nil, fmt.Errorf("failed to decode cloud dns rrsets: %w", err)
+		}
+		all = append(all, resp.Rrsets...)
+		if resp.NextPageToken == "" {
+			return all, nil
+		}
+		q.Set("pageToken", resp.NextPageToken)
+	}
+	return nil, fmt.Errorf("gcloud: rrset pagination exceeded maxPages=%d", maxPages)
+}
+
+// mutate 对 Cloud DNS RRset 做读改写。
+func (c *Client) mutate(ctx context.Context, info ddns.RecordInfo, action string) error {
 	zone, rrName, _, err := c.resolve(ctx, info.Name, info.Zone)
 	if err != nil {
 		return err
 	}
-	set := rrSet{
-		Name:    rrName,
-		Type:    info.Type,
-		TTL:     int64(ddns.RecordTTL(info.TTL)),
-		Rrdatas: []string{info.Value},
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	sets, err := c.listRRSets(ctx, zone, rrName, info.Type)
+	if err != nil && !isNotFound(err) {
+		return err
 	}
-	chg := changeRequest{}
+	var existing rrSet
+	found := false
+	for _, set := range sets {
+		if strings.EqualFold(strings.TrimSuffix(set.Name, "."), strings.TrimSuffix(rrName, ".")) && strings.EqualFold(set.Type, info.Type) {
+			existing = set
+			found = true
+			break
+		}
+	}
+
+	ttl := int64(ddns.RecordTTL(info.TTL))
+	oldValue := info.ValueFromID()
+	var values []string
 	switch action {
 	case "add":
-		chg.Additions = []rrSet{set}
-	case "delete":
-		chg.Deletions = []rrSet{set}
+		if found {
+			values = append([]string{}, existing.Rrdatas...)
+			ttl = existing.TTL
+		}
+		if !containsStr(values, info.Value) {
+			values = append(values, info.Value)
+		}
 	case "replace":
-		// 同请求内 deletions+additions，避免非原子先删后增
-		old := set
-		old.Rrdatas = []string{info.ValueFromID()}
-		chg.Deletions = []rrSet{old}
-		chg.Additions = []rrSet{set}
+		if !found {
+			return fmt.Errorf("cloud dns rrset not found for %s %s", rrName, info.Type)
+		}
+		values = replaceStr(existing.Rrdatas, oldValue, info.Value)
+	case "delete":
+		if !found {
+			return nil
+		}
+		values = removeStr(existing.Rrdatas, cmp.Or(oldValue, info.Value))
+		ttl = existing.TTL
 	default:
 		return fmt.Errorf("unknown change action: %s", action)
+	}
+
+	chg := changeRequest{}
+	if found {
+		chg.Deletions = []rrSet{existing}
+	}
+	if len(values) > 0 {
+		chg.Additions = []rrSet{{Name: rrName, Type: info.Type, TTL: ttl, Rrdatas: values}}
+	}
+	if len(chg.Deletions) == 0 && len(chg.Additions) == 0 {
+		return nil
 	}
 	payload, err := json.Marshal(chg)
 	if err != nil {
@@ -184,19 +248,55 @@ func (c *Client) applyChange(ctx context.Context, info ddns.RecordInfo, action s
 	return err
 }
 
+func containsStr(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func replaceStr(values []string, oldValue, newValue string) []string {
+	out := make([]string, 0, len(values)+1)
+	replaced := false
+	for _, v := range values {
+		if !replaced && v == oldValue {
+			out = append(out, newValue)
+			replaced = true
+			continue
+		}
+		if v == newValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	if !replaced {
+		out = append(out, newValue)
+	}
+	return out
+}
+
+func removeStr(values []string, oldValue string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == oldValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
 // resolve 解析托管区域名与 RR 名称。
 // 无 zoneHint 时按 domainutil.ZoneCandidates 从长到短匹配 managedZones。
 func (c *Client) resolve(ctx context.Context, name, zoneHint string) (zoneName, rrName, zoneDNS string, err error) {
-	body, err := c.doRequest(ctx, http.MethodGet, fmt.Sprintf("/projects/%s/managedZones", url.PathEscape(c.project)), nil, nil)
+	zones, err := c.listManagedZones(ctx)
 	if err != nil {
 		return "", "", "", err
 	}
-	var list zoneList
-	if err := json.Unmarshal(body, &list); err != nil {
-		return "", "", "", fmt.Errorf("failed to decode managed zones: %w", err)
-	}
-	byDNS := make(map[string]managedZone, len(list.ManagedZones))
-	for _, z := range list.ManagedZones {
+	byDNS := make(map[string]managedZone, len(zones))
+	for _, z := range zones {
 		byDNS[strings.ToLower(strings.TrimSuffix(z.DNSName, "."))] = z
 	}
 	candidates := domainutil.ZoneCandidates(name)
@@ -216,6 +316,30 @@ func (c *Client) resolve(ctx context.Context, name, zoneHint string) (zoneName, 
 		return z.Name, rr, z.DNSName, nil
 	}
 	return "", "", "", fmt.Errorf("cloud dns managed zone not found for %s", name)
+}
+
+// listManagedZones 跟随 nextPageToken 拉全托管区域。
+func (c *Client) listManagedZones(ctx context.Context) ([]managedZone, error) {
+	path := fmt.Sprintf("/projects/%s/managedZones", url.PathEscape(c.project))
+	q := url.Values{}
+	var all []managedZone
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		body, err := c.doRequest(ctx, http.MethodGet, path, q, nil)
+		if err != nil {
+			return nil, err
+		}
+		var list zoneList
+		if err := json.Unmarshal(body, &list); err != nil {
+			return nil, fmt.Errorf("failed to decode managed zones: %w", err)
+		}
+		all = append(all, list.ManagedZones...)
+		if list.NextPageToken == "" {
+			return all, nil
+		}
+		q.Set("pageToken", list.NextPageToken)
+	}
+	return nil, fmt.Errorf("gcloud: managed zone pagination exceeded maxPages=%d", maxPages)
 }
 
 // doRequest 执行 Cloud DNS HTTP 请求。
@@ -262,7 +386,7 @@ type httpStatusError struct {
 
 // Error 返回含状态码与响应正文的错误描述。
 func (e *httpStatusError) Error() string {
-	return fmt.Sprintf("Cloud DNS API error: status %d, body: %s", e.status, e.body)
+	return fmt.Sprintf("Cloud DNS API error: status %d, body: %s", e.status, httputil.TruncateForLog(e.body))
 }
 
 // isNotFound 判断错误是否为 HTTP 404。
