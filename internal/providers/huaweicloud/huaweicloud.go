@@ -7,6 +7,7 @@ package huaweicloud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,8 @@ type Client struct {
 	secretKey  string
 	baseURL    string
 	httpClient *http.Client
-	zoneCache  sync.Map // zone 名称 -> zone ID
+	zoneCache  sync.Map   // zone 名称 -> zone ID
+	mu         sync.Mutex // 串行化 RRset 读改写，避免并发覆盖兄弟值
 }
 
 // Option 客户端配置选项。
@@ -108,6 +110,8 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	url := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets"
 	slog.Debug("adding HuaweiCloud DNS record", "module", "huaweicloud", "zone", zoneID, "domain", record.Name, "type", record.Type)
 
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	_, err = c.request(ctx, http.MethodPost, url, payload)
 	if err != nil {
 		return err
@@ -117,49 +121,133 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 修改 DNS 记录。
+// ModifyRecord 修改 DNS 记录。ID 含 "|" 时按旧值在 RRset 内替换，保留兄弟值。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zoneID, err := c.getZoneID(ctx, record.Name, record.Zone)
 	if err != nil {
 		return fmt.Errorf("failed to get zone id: %w", err)
 	}
 
+	setID, oldValue, hasOld := strings.CutLast(record.ID, "|")
+	if !hasOld {
+		setID = record.ID
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	values := []string{record.Value}
+	if hasOld {
+		existing, err := c.getRecordset(ctx, zoneID, setID)
+		if err != nil {
+			return err
+		}
+		values = replaceRecordValue(existing, oldValue, record.Value)
+	}
+
 	payload := map[string]any{
 		"name":    record.Name + ".",
 		"type":    record.Type,
 		"ttl":     ddns.RecordTTL(record.TTL),
-		"records": []string{record.Value},
+		"records": values,
 	}
 
-	url := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(record.ID)
-	slog.Debug("modifying HuaweiCloud DNS record", "module", "huaweicloud", "zone", zoneID, "record_id", record.ID)
+	reqURL := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(setID)
+	slog.Debug("modifying HuaweiCloud DNS record", "module", "huaweicloud", "zone", zoneID, "record_id", setID)
 
-	_, err = c.request(ctx, http.MethodPut, url, payload)
+	_, err = c.request(ctx, http.MethodPut, reqURL, payload)
 	if err != nil {
 		return err
 	}
 
-	slog.Info("HuaweiCloud DNS record modified successfully", "module", "huaweicloud", "zone", zoneID, "record_id", record.ID, "ipv6", record.Value)
+	slog.Info("HuaweiCloud DNS record modified successfully", "module", "huaweicloud", "zone", zoneID, "record_id", setID, "ipv6", record.Value)
 	return nil
 }
 
-// DeleteRecord 删除 DNS 记录。
+// DeleteRecord 删除 DNS 记录。ID 含 "|" 时只移除该值，RRset 空则删除整个集合。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zoneID, err := c.getZoneID(ctx, record.Name, record.Zone)
 	if err != nil {
 		return fmt.Errorf("failed to get zone id: %w", err)
 	}
 
-	url := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(record.ID)
-	slog.Debug("deleting HuaweiCloud DNS record", "module", "huaweicloud", "zone", zoneID, "record_id", record.ID)
+	setID, oldValue, hasOld := strings.CutLast(record.ID, "|")
+	if !hasOld {
+		setID = record.ID
+		oldValue = record.ValueFromID()
+	}
 
-	_, err = c.request(ctx, http.MethodDelete, url, nil)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	reqURL := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(setID)
+	if hasOld {
+		existing, err := c.getRecordset(ctx, zoneID, setID)
+		if err != nil {
+			return err
+		}
+		remain := removeRecordValue(existing, oldValue)
+		if len(remain) > 0 {
+			payload := map[string]any{
+				"name":    record.Name + ".",
+				"type":    cmp.Or(record.Type, "AAAA"),
+				"ttl":     ddns.RecordTTL(record.TTL),
+				"records": remain,
+			}
+			_, err = c.request(ctx, http.MethodPut, reqURL, payload)
+			return err
+		}
+	}
+
+	slog.Debug("deleting HuaweiCloud DNS record", "module", "huaweicloud", "zone", zoneID, "record_id", setID)
+	_, err = c.request(ctx, http.MethodDelete, reqURL, nil)
 	if err != nil {
 		return err
 	}
 
-	slog.Info("HuaweiCloud DNS record deleted successfully", "module", "huaweicloud", "zone", zoneID, "record_id", record.ID)
+	slog.Info("HuaweiCloud DNS record deleted successfully", "module", "huaweicloud", "zone", zoneID, "record_id", setID)
 	return nil
+}
+
+// getRecordset 读取单个 recordset 的当前值列表。
+func (c *Client) getRecordset(ctx context.Context, zoneID, setID string) ([]string, error) {
+	reqURL := c.baseURL + "/v2.1/zones/" + url.PathEscape(zoneID) + "/recordsets/" + url.PathEscape(setID)
+	var rec dnsRecord
+	if err := c.requestRaw(ctx, http.MethodGet, reqURL, &rec); err != nil {
+		return nil, err
+	}
+	return rec.Records, nil
+}
+
+func replaceRecordValue(existing []string, oldValue, newValue string) []string {
+	out := make([]string, 0, len(existing)+1)
+	replaced := false
+	for _, v := range existing {
+		if !replaced && v == oldValue {
+			out = append(out, newValue)
+			replaced = true
+			continue
+		}
+		if v == newValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	if !replaced {
+		out = append(out, newValue)
+	}
+	return out
+}
+
+func removeRecordValue(existing []string, oldValue string) []string {
+	out := make([]string, 0, len(existing))
+	for _, v := range existing {
+		if v == oldValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // GetRecords 查询 DNS 记录（分页列出 zone 下指定类型的全部 recordsets，不按 name 过滤）。
@@ -171,13 +259,16 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	// 查询租户下指定 zone 的记录集列表（不按 name 过滤，由编排层匹配子域名）
 	params := url.Values{}
-	params.Set("type", recordType)
+	if recordType != "" {
+		params.Set("type", recordType)
+	}
 	params.Set("limit", "500")
 
 	// 华为云 API 分页获取全部 recordsets
 	var allRecordsets []dnsRecord
 	marker := ""
-	for {
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
 		if marker != "" {
 			params.Set("marker", marker)
 		}
@@ -197,6 +288,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		allRecordsets = append(allRecordsets, apiResult.Recordsets...)
 
 		if apiResult.Links.Next == "" {
+			marker = "" // 最后一页清空 marker，避免循环后误报 pagination exceeded
 			break
 		}
 		// 从 next link 中提取 marker
@@ -204,8 +296,14 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			marker = u.Query().Get("marker")
 		}
 		if marker == "" {
-			break
+			return nil, fmt.Errorf("huaweicloud: pagination next link missing marker")
 		}
+		if page == maxPages {
+			return nil, fmt.Errorf("huaweicloud: pagination exceeded maxPages=%d", maxPages)
+		}
+	}
+	if marker != "" {
+		return nil, fmt.Errorf("huaweicloud: pagination exceeded maxPages=%d", maxPages)
 	}
 
 	zoneName, _ := domainutil.SplitDomain(fulldomain, fulldomain)
@@ -214,18 +312,27 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 	records := make([]ddns.RecordInfo, 0, len(allRecordsets))
 	for _, r := range allRecordsets {
-		value := ""
-		if len(r.Records) > 0 {
-			value = r.Records[0]
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+			continue
 		}
-		records = append(records, ddns.RecordInfo{
-			ID:    r.ID,
-			Name:  strings.TrimSuffix(r.Name, "."),
-			Zone:  zoneName,
-			Type:  r.Type,
-			Value: value,
-			TTL:   r.TTL,
-		})
+		name := strings.TrimSuffix(r.Name, ".")
+		if len(r.Records) == 0 {
+			records = append(records, ddns.RecordInfo{
+				ID: r.ID, Name: name, Zone: zoneName, Type: r.Type, TTL: r.TTL,
+			})
+			continue
+		}
+		for _, value := range r.Records {
+			// ID 携带旧值，供 Modify/Delete 在 RRset 内定点替换
+			records = append(records, ddns.RecordInfo{
+				ID:    r.ID + "|" + value,
+				Name:  name,
+				Zone:  zoneName,
+				Type:  r.Type,
+				Value: value,
+				TTL:   r.TTL,
+			})
+		}
 	}
 	return records, nil
 }
@@ -245,7 +352,20 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 		}
 	}
 
-	if id, err := c.lookupZoneID(ctx, root); err == nil {
+	try := func(name string) (string, bool, error) {
+		id, err := c.lookupZoneID(ctx, name)
+		if err == nil {
+			return id, true, nil
+		}
+		if err.Error() == "zone not found" {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+
+	if id, ok, err := try(root); err != nil {
+		return "", err
+	} else if ok {
 		c.zoneCache.Store(root, id)
 		return id, nil
 	}
@@ -253,14 +373,20 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 	parts := strings.Split(domain, ".")
 	for i := range len(parts) - 1 {
 		h := strings.Join(parts[i+1:], ".")
-		if id, err := c.lookupZoneID(ctx, h); err == nil {
+		id, ok, err := try(h)
+		if err != nil {
+			return "", err
+		}
+		if ok {
 			c.zoneCache.Store(h, id)
 			c.zoneCache.Store(root, id)
 			return id, nil
 		}
 	}
 
-	if id, err := c.lookupZoneID(ctx, domain); err == nil {
+	if id, ok, err := try(domain); err != nil {
+		return "", err
+	} else if ok {
 		c.zoneCache.Store(domain, id)
 		return id, nil
 	}

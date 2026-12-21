@@ -124,10 +124,14 @@ func canonicalHeaders(r *http.Request, signerHeaders []string) string {
 }
 
 // signedHeaders 返回小写排序后的全部请求头名列表。
+// Host 在 Go 中存于 Request.Host 而非 Header，须显式纳入签名。
 func signedHeaders(r *http.Request) []string {
 	var a []string
 	for key := range r.Header {
 		a = append(a, strings.ToLower(key))
+	}
+	if !slices.Contains(a, headerHost) {
+		a = append(a, headerHost)
 	}
 	slices.Sort(a)
 	return a
@@ -195,6 +199,9 @@ func (s *Signer) Sign(r *http.Request) error {
 	if err != nil || dt == "" {
 		t = time.Now()
 		r.Header.Set(headerXDate, t.UTC().Format(basicDateTimeFormat))
+	}
+	if r.Host == "" && r.URL != nil {
+		r.Host = r.URL.Host
 	}
 	signedHeaders := signedHeaders(r)
 	canonicalReq, err := canonicalRequest(r, signedHeaders)

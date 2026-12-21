@@ -105,4 +105,39 @@ func TestGetRecords(t *testing.T) {
 	if records[0].Value != "2001:db8::1" {
 		t.Errorf("Expected value '2001:db8::1', got '%s'", records[0].Value)
 	}
+	if records[0].ID != "123456|2001:db8::1" {
+		t.Errorf("Expected composite ID, got %q", records[0].ID)
+	}
+}
+
+// TestGetRecords_Pagination 验证跟随 next/marker 拉全，且最后一页不误报 exceeded。
+func TestGetRecords_Pagination(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			t.Error("missing Authorization header")
+		}
+		if !strings.Contains(r.Header.Get("Authorization"), "host") {
+			t.Errorf("SignedHeaders should include host, got %s", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/v2/zones") && !strings.Contains(r.URL.Path, "/recordsets") {
+			w.Write([]byte(`{"zones": [{"id": "zone123", "name": "example.com."}]}`))
+			return
+		}
+		if r.URL.Query().Get("marker") == "" {
+			w.Write([]byte(`{"recordsets":[{"id":"1","name":"a.example.com.","type":"AAAA","records":["2001:db8::1"],"ttl":300}],"links":{"next":"https://dns.example/v2.1/zones/zone123/recordsets?marker=page2"}}`))
+			return
+		}
+		w.Write([]byte(`{"recordsets":[{"id":"2","name":"b.example.com.","type":"AAAA","records":["2001:db8::2"],"ttl":300}],"links":{}}`))
+	}))
+	defer ts.Close()
+
+	client := NewClient("test-key", "test-secret", WithBaseURL(ts.URL))
+	records, err := client.GetRecords(t.Context(), "test.example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("GetRecords: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records across pages, got %d", len(records))
+	}
 }
