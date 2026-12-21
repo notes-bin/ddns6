@@ -82,6 +82,8 @@ func WithHTTPClient(httpClient *http.Client) Option {
 type apiEnvelope struct {
 	Result string          `json:"result"`
 	Data   json.RawMessage `json:"data"`
+	Page   int             `json:"page"`
+	Pages  int             `json:"pages"`
 }
 
 // zoneInfo 表示 domains/.../zones 返回的 zone 条目。
@@ -197,17 +199,11 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, err
 	}
 
-	path := fmt.Sprintf("/2/zones/%s/records", url.PathEscape(zone))
 	slog.Debug("querying Infomaniak DNS records", "module", "infomaniak", "zone", zone, "type", recordType)
 
-	respBody, err := c.doRequest(ctx, http.MethodGet, path, nil)
+	records, err := c.listRecords(ctx, zone)
 	if err != nil {
 		return nil, err
-	}
-
-	var records []dnsRecord
-	if err := json.Unmarshal(respBody, &records); err != nil {
-		return nil, fmt.Errorf("failed to decode infomaniak records: %w", err)
 	}
 
 	result := make([]ddns.RecordInfo, 0, len(records))
@@ -364,8 +360,51 @@ func classifyZoneErr(err error) providerkit.ZoneProbeAction {
 	return providerkit.ClassifyZoneHTTP(he.status)
 }
 
+// listRecords 分页列出 zone 下全部记录。发送 page 后响应带 pages 字段。
+func (c *Client) listRecords(ctx context.Context, zone string) ([]dnsRecord, error) {
+	const perPage = 100
+	var all []dnsRecord
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("/2/zones/%s/records?page=%d&per_page=%d", url.PathEscape(zone), page, perPage)
+		env, err := c.doRequestEnvelope(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var records []dnsRecord
+		if len(env.Data) > 0 && string(env.Data) != "null" {
+			if err := json.Unmarshal(env.Data, &records); err != nil {
+				return nil, fmt.Errorf("failed to decode infomaniak records: %w", err)
+			}
+		}
+		all = append(all, records...)
+		if env.Pages > 0 {
+			if page >= env.Pages {
+				return all, nil
+			}
+			continue
+		}
+		if len(records) < perPage {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("infomaniak: records pagination exceeded maxPages=%d", maxPages)
+}
+
 // doRequest 执行 Bearer 认证 HTTP 请求；成功时要求 result==success，并返回 data 字段。
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	env, err := c.doRequestEnvelope(ctx, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	if len(env.Data) == 0 || string(env.Data) == "null" {
+		return []byte("null"), nil
+	}
+	return env.Data, nil
+}
+
+// doRequestEnvelope 执行请求并返回完整响应外壳（含分页元数据）。
+func (c *Client) doRequestEnvelope(ctx context.Context, method, path string, body []byte) (*apiEnvelope, error) {
 	endpoint := c.baseURL + path
 	var req *http.Request
 	var err error
@@ -404,10 +443,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 	if env.Result != "success" {
 		return nil, fmt.Errorf("infomaniak api error: result=%q, body: %s", env.Result, string(respBody))
 	}
-	if len(env.Data) == 0 || string(env.Data) == "null" {
-		return []byte("null"), nil
-	}
-	return env.Data, nil
+	return &env, nil
 }
 
 // recordSource 计算 Infomaniak 记录的相对 source（apex 为空字符串）。

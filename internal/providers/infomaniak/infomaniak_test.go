@@ -391,3 +391,50 @@ func TestRecordSourceName(t *testing.T) {
 		t.Errorf("empty source name = %q", got)
 	}
 }
+
+// TestClient_GetRecords_Pagination 验证 records 列表按 page/pages 翻页。
+func TestClient_GetRecords_Pagination(t *testing.T) {
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/2/domains/example.com/zones"):
+			successJSON(t, w, []map[string]string{{"fqdn": "example.com"}})
+		case strings.HasSuffix(r.URL.Path, "/2/zones/example.com/records"):
+			pages = append(pages, r.URL.Query().Get("page"))
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("page") == "1" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"result": "success",
+					"page":   1,
+					"pages":  2,
+					"data": []dnsRecord{
+						{ID: 1, Type: "AAAA", Source: "www", Target: "2001:db8::1", TTL: 600},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result": "success",
+				"page":   2,
+				"pages":  2,
+				"data": []dnsRecord{
+					{ID: 2, Type: "AAAA", Source: "api", Target: "2001:db8::2", TTL: 600},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-token", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pages) != 2 || pages[0] != "1" || pages[1] != "2" {
+		t.Fatalf("pages = %v", pages)
+	}
+	if len(records) != 2 {
+		t.Fatalf("got %d records, want 2", len(records))
+	}
+}
