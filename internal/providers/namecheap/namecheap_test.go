@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -11,9 +12,21 @@ import (
 )
 
 const (
-	testGetHostsOK = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult Domain="example.com"><host HostId="1" Name="www" Type="AAAA" Address="2001:db8::1" MXPref="10" TTL="600"/></DomainDNSGetHostsResult></CommandResponse></ApiResponse>`
-	testSetHostsOK = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse/></ApiResponse>`
+	testGetHostsOK = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse><DomainDNSGetHostsResult Domain="example.com" EmailType="FWD"><host HostId="1" Name="www" Type="AAAA" Address="2001:db8::1" MXPref="10" TTL="600"/></DomainDNSGetHostsResult></CommandResponse></ApiResponse>`
+	testSetHostsOK = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse><DomainDNSSetHostsResult Domain="example.com" IsSuccess="true"/></CommandResponse></ApiResponse>`
 )
+
+// requestParams 从 GET query 或 POST 表单取出 API 参数。
+func requestParams(t *testing.T, r *http.Request) url.Values {
+	t.Helper()
+	if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("ParseForm: %v", err)
+		}
+		return r.Form
+	}
+	return r.URL.Query()
+}
 
 // newTestClient 创建指向 mock 服务器的 Namecheap 客户端。
 func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
@@ -25,10 +38,15 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 
 // defaultHandler 为 getHosts/setHosts 提供默认成功响应。
 func defaultHandler(w http.ResponseWriter, r *http.Request) {
+	cmd := r.URL.Query().Get("Command")
+	if r.Method == http.MethodPost {
+		_ = r.ParseForm()
+		cmd = r.Form.Get("Command")
+	}
 	switch {
-	case strings.Contains(r.URL.RawQuery, "getHosts"):
+	case strings.Contains(cmd, "getHosts"):
 		fmt.Fprint(w, testGetHostsOK)
-	case strings.Contains(r.URL.RawQuery, "setHosts"):
+	case strings.Contains(cmd, "setHosts"):
 		fmt.Fprint(w, testSetHostsOK)
 	default:
 		http.NotFound(w, r)
@@ -77,12 +95,16 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 	}
 }
 
-// TestClient_AddRecord 验证添加记录会调用 setHosts。
+// TestClient_AddRecord 验证添加记录会以 POST 调用 setHosts，并回写 EmailType。
 func TestClient_AddRecord(t *testing.T) {
 	var setHostsCalled bool
+	var gotEmailType, gotMethod string
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.RawQuery, "setHosts") {
+		params := requestParams(t, r)
+		if strings.Contains(params.Get("Command"), "setHosts") {
 			setHostsCalled = true
+			gotEmailType = params.Get("EmailType")
+			gotMethod = r.Method
 			fmt.Fprint(w, testSetHostsOK)
 			return
 		}
@@ -97,14 +119,21 @@ func TestClient_AddRecord(t *testing.T) {
 	if !setHostsCalled {
 		t.Error("expected setHosts to be called")
 	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("setHosts method = %s, want POST", gotMethod)
+	}
+	if gotEmailType != "FWD" {
+		t.Errorf("EmailType = %q, want FWD", gotEmailType)
+	}
 }
 
 // TestClient_ModifyRecord 验证修改记录会更新 setHosts 中的地址。
 func TestClient_ModifyRecord(t *testing.T) {
 	var newAddress string
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.RawQuery, "setHosts") {
-			newAddress = r.URL.Query().Get("Address1")
+		params := requestParams(t, r)
+		if strings.Contains(params.Get("Command"), "setHosts") {
+			newAddress = params.Get("Address1")
 			fmt.Fprint(w, testSetHostsOK)
 			return
 		}
@@ -125,8 +154,9 @@ func TestClient_ModifyRecord(t *testing.T) {
 func TestClient_DeleteRecord(t *testing.T) {
 	var hostCount int
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.RawQuery, "setHosts") {
-			for i := 1; r.URL.Query().Get("HostName"+fmt.Sprint(i)) != ""; i++ {
+		params := requestParams(t, r)
+		if strings.Contains(params.Get("Command"), "setHosts") {
+			for i := 1; params.Get("HostName"+fmt.Sprint(i)) != ""; i++ {
 				hostCount++
 			}
 			fmt.Fprint(w, testSetHostsOK)
@@ -142,6 +172,28 @@ func TestClient_DeleteRecord(t *testing.T) {
 	}
 	if hostCount != 0 {
 		t.Errorf("expected 0 hosts after delete, got %d", hostCount)
+	}
+}
+
+// TestClient_SetHosts_IsSuccessFalse 验证 Status=OK 但 IsSuccess=false 时视为失败。
+func TestClient_SetHosts_IsSuccessFalse(t *testing.T) {
+	const failXML = `<?xml version="1.0"?><ApiResponse Status="OK"><CommandResponse><DomainDNSSetHostsResult Domain="example.com" IsSuccess="false"/></CommandResponse></ApiResponse>`
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		params := requestParams(t, r)
+		if strings.Contains(params.Get("Command"), "setHosts") {
+			fmt.Fprint(w, failXML)
+			return
+		}
+		defaultHandler(w, r)
+	})
+	err := client.AddRecord(t.Context(), ddns.RecordInfo{
+		Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2", TTL: 600,
+	})
+	if err == nil {
+		t.Fatal("IsSuccess=false 应返回错误")
+	}
+	if !strings.Contains(err.Error(), "IsSuccess=false") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 

@@ -81,8 +81,12 @@ type apiReply struct {
 	} `xml:"Errors"`
 	CommandResponse struct {
 		DomainDNSGetHostsResult struct {
-			Hosts []hostEntry `xml:"host"`
+			EmailType string      `xml:"EmailType,attr"`
+			Hosts     []hostEntry `xml:"host"`
 		} `xml:"DomainDNSGetHostsResult"`
+		DomainDNSSetHostsResult struct {
+			IsSuccess bool `xml:"IsSuccess,attr"`
+		} `xml:"DomainDNSSetHostsResult"`
 	} `xml:"CommandResponse"`
 }
 
@@ -116,18 +120,18 @@ func (c *Client) DeleteRecord(ctx context.Context, info ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	hosts, err := c.getHosts(ctx, sld, tld)
+	hosts, emailType, err := c.getHosts(ctx, sld, tld)
 	if err != nil {
 		return err
 	}
 	filtered := make([]hostEntry, 0, len(hosts))
 	for _, h := range hosts {
-		if h.Type == info.Type && strings.EqualFold(h.Name, sub) && h.Address == info.Value {
+		if strings.EqualFold(h.Type, info.Type) && strings.EqualFold(h.Name, sub) && h.Address == info.Value {
 			continue
 		}
 		filtered = append(filtered, h)
 	}
-	return c.setHosts(ctx, sld, tld, filtered)
+	return c.setHosts(ctx, sld, tld, emailType, filtered)
 }
 
 // GetRecords 查询 DNS 记录。
@@ -140,14 +144,14 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	hosts, err := c.getHosts(ctx, sld, tld)
+	hosts, _, err := c.getHosts(ctx, sld, tld)
 	if err != nil {
 		return nil, err
 	}
 	zone := sld + "." + tld
 	result := make([]ddns.RecordInfo, 0, len(hosts))
 	for _, h := range hosts {
-		if recordType != "" && h.Type != recordType {
+		if recordType != "" && !strings.EqualFold(h.Type, recordType) {
 			continue
 		}
 		ttl, _ := strconv.Atoi(h.TTL)
@@ -177,21 +181,28 @@ func (c *Client) upsert(ctx context.Context, info ddns.RecordInfo, replace bool)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	hosts, err := c.getHosts(ctx, sld, tld)
+	hosts, emailType, err := c.getHosts(ctx, sld, tld)
 	if err != nil {
 		return err
 	}
 	ttl := strconv.Itoa(ddns.RecordTTL(info.TTL))
 	newHosts := make([]hostEntry, 0, len(hosts)+1)
 	replaced := false
+	oldValue := info.ValueFromID()
 	for _, h := range hosts {
-		if replace && h.Type == info.Type && strings.EqualFold(h.Name, sub) {
-			if !replaced {
+		if replace && strings.EqualFold(h.Type, info.Type) && strings.EqualFold(h.Name, sub) {
+			// 无复合 ID 时 ValueFromID 回退为新值；此时替换第一条同名记录，其余兄弟值保留
+			if !replaced && (oldValue == "" || oldValue == info.Value || h.Address == oldValue) {
 				newHosts = append(newHosts, hostEntry{
 					Name: sub, Type: info.Type, Address: info.Value, MXPref: "10", TTL: ttl,
 				})
 				replaced = true
+				continue
 			}
+			if h.Address == info.Value {
+				continue
+			}
+			newHosts = append(newHosts, h)
 			continue
 		}
 		newHosts = append(newHosts, h)
@@ -202,26 +213,31 @@ func (c *Client) upsert(ctx context.Context, info ddns.RecordInfo, replace bool)
 		})
 	}
 	slog.Debug("updating Namecheap hosts", "module", "namecheap", "domain", sld+"."+tld, "type", info.Type)
-	return c.setHosts(ctx, sld, tld, newHosts)
+	return c.setHosts(ctx, sld, tld, emailType, newHosts)
 }
 
-// getHosts 调用 namecheap.domains.dns.getHosts 获取当前主机列表。
-func (c *Client) getHosts(ctx context.Context, sld, tld string) ([]hostEntry, error) {
-	reply, err := c.call(ctx, "namecheap.domains.dns.getHosts", url.Values{
+// getHosts 调用 namecheap.domains.dns.getHosts 获取当前主机列表与 EmailType。
+func (c *Client) getHosts(ctx context.Context, sld, tld string) ([]hostEntry, string, error) {
+	reply, err := c.call(ctx, http.MethodGet, "namecheap.domains.dns.getHosts", url.Values{
 		"SLD": {sld},
 		"TLD": {tld},
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return reply.CommandResponse.DomainDNSGetHostsResult.Hosts, nil
+	res := reply.CommandResponse.DomainDNSGetHostsResult
+	return res.Hosts, res.EmailType, nil
 }
 
-// setHosts 调用 namecheap.domains.dns.setHosts 提交完整主机列表。
-func (c *Client) setHosts(ctx context.Context, sld, tld string, hosts []hostEntry) error {
+// setHosts 以 POST 调用 namecheap.domains.dns.setHosts 提交完整主机列表。
+// 官方建议超过 10 条主机时用 POST，避免 GET URL 过长；并回写 EmailType 以免邮件转发被重置。
+func (c *Client) setHosts(ctx context.Context, sld, tld, emailType string, hosts []hostEntry) error {
 	params := url.Values{
 		"SLD": {sld},
 		"TLD": {tld},
+	}
+	if emailType != "" {
+		params.Set("EmailType", emailType)
 	}
 	for i := range len(hosts) {
 		h := hosts[i]
@@ -232,12 +248,19 @@ func (c *Client) setHosts(ctx context.Context, sld, tld string, hosts []hostEntr
 		params.Set("MXPref"+n, cmp.Or(h.MXPref, "10"))
 		params.Set("TTL"+n, cmp.Or(h.TTL, strconv.Itoa(ddns.DefaultTTL)))
 	}
-	_, err := c.call(ctx, "namecheap.domains.dns.setHosts", params)
-	return err
+	reply, err := c.call(ctx, http.MethodPost, "namecheap.domains.dns.setHosts", params)
+	if err != nil {
+		return err
+	}
+	// Status=OK 仍可能 IsSuccess=false，必须单独检查
+	if !reply.CommandResponse.DomainDNSSetHostsResult.IsSuccess {
+		return fmt.Errorf("namecheap setHosts failed: IsSuccess=false")
+	}
+	return nil
 }
 
-// call 发起 Namecheap XML API GET 请求并解析响应。
-func (c *Client) call(ctx context.Context, command string, extra url.Values) (*apiReply, error) {
+// call 发起 Namecheap XML API 请求并解析响应。GET 把参数放在 query；POST 放在表单 body。
+func (c *Client) call(ctx context.Context, method, command string, extra url.Values) (*apiReply, error) {
 	params := url.Values{
 		"ApiUser":  {c.username},
 		"ApiKey":   {c.apiKey},
@@ -246,10 +269,19 @@ func (c *Client) call(ctx context.Context, command string, extra url.Values) (*a
 		"Command":  {command},
 	}
 	maps.Copy(params, extra)
-	endpoint := c.baseURL + "?" + params.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+	var req *http.Request
+	var err error
+	if method == http.MethodPost {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, strings.NewReader(params.Encode()))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"?"+params.Encode(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create request: %w", err)
+		}
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
