@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
@@ -36,6 +37,7 @@ type Client struct {
 	host            string
 	scheme          string
 	httpClient      *http.Client
+	mu              sync.Mutex // 串行化 RRset 读改写
 }
 
 // Option 客户端配置选项。
@@ -93,7 +95,9 @@ type hostedZone struct {
 
 // listHostedZonesResponse 为 ListHostedZones API 响应。
 type listHostedZonesResponse struct {
-	Zones []hostedZone `xml:"HostedZones>HostedZone"`
+	Zones       []hostedZone `xml:"HostedZones>HostedZone"`
+	IsTruncated bool         `xml:"IsTruncated"`
+	NextMarker  string       `xml:"NextMarker"`
 }
 
 // resourceRecord 表示单条 ResourceRecord 值。
@@ -111,48 +115,44 @@ type resourceRecordSet struct {
 
 // listRRSetsResponse 为 ListResourceRecordSets API 响应。
 type listRRSetsResponse struct {
-	Sets []resourceRecordSet `xml:"ResourceRecordSets>ResourceRecordSet"`
+	Sets                 []resourceRecordSet `xml:"ResourceRecordSets>ResourceRecordSet"`
+	IsTruncated          bool                `xml:"IsTruncated"`
+	NextRecordName       string              `xml:"NextRecordName"`
+	NextRecordType       string              `xml:"NextRecordType"`
+	NextRecordIdentifier string              `xml:"NextRecordIdentifier"`
 }
 
-// AddRecord 添加 DNS 记录（UPSERT）。
+// AddRecord 添加 DNS 记录（读改写 UPSERT，保留同名兄弟值）。
 func (c *Client) AddRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.change(ctx, info, "UPSERT")
+	return c.mutateRRSet(ctx, info, "add")
 }
 
-// ModifyRecord 修改 DNS 记录（UPSERT）。
+// ModifyRecord 修改 DNS 记录（读改写 UPSERT，按旧值替换）。
 func (c *Client) ModifyRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.change(ctx, info, "UPSERT")
+	return c.mutateRRSet(ctx, info, "replace")
 }
 
-// DeleteRecord 删除 DNS 记录（DELETE）。
+// DeleteRecord 删除 DNS 记录（去掉目标值；空集才 DELETE 整个 RRSet）。
 func (c *Client) DeleteRecord(ctx context.Context, info ddns.RecordInfo) error {
-	return c.change(ctx, info, "DELETE")
+	return c.mutateRRSet(ctx, info, "delete")
 }
 
-// GetRecords 查询 DNS 记录（列出 Hosted Zone 下指定类型的全部 RRSet）。
+// GetRecords 查询 DNS 记录（分页列出 Hosted Zone 下指定类型的全部 RRSet）。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zoneID, zoneName, _, err := c.resolveRecord(ctx, fulldomain, "")
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{}
-	if recordType != "" {
-		q.Set("type", recordType)
-	}
-	body, err := c.doRequest(ctx, http.MethodGet, "/2013-04-01"+zoneID+"/rrset", q, nil)
+	sets, err := c.listRRSets(ctx, zoneID, "", recordType)
 	if err != nil {
 		if isNotFound(err) {
-			return nil, nil
+			return nil, err
 		}
 		return nil, err
 	}
-	var resp listRRSetsResponse
-	if err := xml.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode route53 rrsets: %w", err)
-	}
-	result := make([]ddns.RecordInfo, 0, len(resp.Sets))
-	for _, set := range resp.Sets {
-		if recordType != "" && set.Type != recordType {
+	result := make([]ddns.RecordInfo, 0, len(sets))
+	for _, set := range sets {
+		if recordType != "" && !strings.EqualFold(set.Type, recordType) {
 			continue
 		}
 		for _, rec := range set.ResourceRecords {
@@ -170,25 +170,176 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return result, nil
 }
 
-// change 提交 ChangeResourceRecordSets 变更。
-func (c *Client) change(ctx context.Context, info ddns.RecordInfo, action string) error {
+// listRRSets 分页列出 RRSet；name/type 可为空表示不过滤。
+func (c *Client) listRRSets(ctx context.Context, zoneID, name, recordType string) ([]resourceRecordSet, error) {
+	var all []resourceRecordSet
+	q := url.Values{}
+	if name != "" {
+		q.Set("name", name)
+	}
+	if recordType != "" {
+		q.Set("type", recordType)
+	}
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		body, err := c.doRequest(ctx, http.MethodGet, "/2013-04-01"+zoneID+"/rrset", q, nil)
+		if err != nil {
+			return nil, err
+		}
+		var resp listRRSetsResponse
+		if err := xml.Unmarshal(body, &resp); err != nil {
+			return nil, fmt.Errorf("failed to decode route53 rrsets: %w", err)
+		}
+		all = append(all, resp.Sets...)
+		if !resp.IsTruncated {
+			return all, nil
+		}
+		if resp.NextRecordName == "" {
+			return nil, fmt.Errorf("route53 rrset pagination truncated without next name")
+		}
+		q.Set("name", resp.NextRecordName)
+		if resp.NextRecordType != "" {
+			q.Set("type", resp.NextRecordType)
+		}
+		if resp.NextRecordIdentifier != "" {
+			q.Set("identifier", resp.NextRecordIdentifier)
+		} else {
+			q.Del("identifier")
+		}
+	}
+	return nil, fmt.Errorf("route53: rrset pagination exceeded maxPages=%d", maxPages)
+}
+
+// mutateRRSet 对 name+type 的 RRSet 做读改写，避免 UPSERT/DELETE 抹掉兄弟值。
+func (c *Client) mutateRRSet(ctx context.Context, info ddns.RecordInfo, action string) error {
 	zoneID, _, rrName, err := c.resolveRecord(ctx, info.Name, info.Zone)
 	if err != nil {
 		return err
 	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	sets, err := c.listRRSets(ctx, zoneID, rrName, info.Type)
+	if err != nil && !isNotFound(err) {
+		return err
+	}
+	var existing resourceRecordSet
+	found := false
+	for _, set := range sets {
+		if strings.EqualFold(strings.TrimSuffix(set.Name, "."), strings.TrimSuffix(rrName, ".")) && strings.EqualFold(set.Type, info.Type) {
+			existing = set
+			found = true
+			break
+		}
+	}
+
 	ttl := ddns.RecordTTL(info.TTL)
+	oldValue := info.ValueFromID()
+	var values []string
+	switch action {
+	case "add":
+		if found {
+			values = append([]string{}, resourceValues(existing)...)
+		}
+		if !containsValue(values, info.Value) {
+			values = append(values, info.Value)
+		}
+	case "replace":
+		if !found {
+			return fmt.Errorf("route53 rrset not found for %s %s", rrName, info.Type)
+		}
+		values = replaceValue(resourceValues(existing), oldValue, info.Value)
+	case "delete":
+		if !found {
+			return nil
+		}
+		values = removeValue(resourceValues(existing), cmpOr(oldValue, info.Value))
+		if len(values) == 0 {
+			return c.change(ctx, zoneID, "DELETE", rrName, info.Type, int(existing.TTL), resourceValues(existing))
+		}
+		ttl = int(existing.TTL)
+	default:
+		return fmt.Errorf("unknown rrset action: %s", action)
+	}
+	return c.change(ctx, zoneID, "UPSERT", rrName, info.Type, ttl, values)
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func resourceValues(set resourceRecordSet) []string {
+	out := make([]string, 0, len(set.ResourceRecords))
+	for _, rec := range set.ResourceRecords {
+		out = append(out, rec.Value)
+	}
+	return out
+}
+
+func containsValue(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func replaceValue(values []string, oldValue, newValue string) []string {
+	out := make([]string, 0, len(values)+1)
+	replaced := false
+	for _, v := range values {
+		if !replaced && v == oldValue {
+			out = append(out, newValue)
+			replaced = true
+			continue
+		}
+		if v == newValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	if !replaced {
+		out = append(out, newValue)
+	}
+	return out
+}
+
+func removeValue(values []string, oldValue string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == oldValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// change 提交 ChangeResourceRecordSets 变更（values 为完整 RRSet）。
+func (c *Client) change(ctx context.Context, zoneID, action, rrName, recordType string, ttl int, values []string) error {
+	var recs strings.Builder
+	for _, v := range values {
+		recs.WriteString("<ResourceRecord><Value>")
+		recs.WriteString(xmlEscape(v))
+		recs.WriteString("</Value></ResourceRecord>")
+	}
 	xmlBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <ChangeResourceRecordSetsRequest xmlns="https://route53.amazonaws.com/doc/2013-04-01/">
   <ChangeBatch><Changes><Change><Action>%s</Action>
     <ResourceRecordSet>
       <Name>%s</Name><Type>%s</Type><TTL>%d</TTL>
-      <ResourceRecords><ResourceRecord><Value>%s</Value></ResourceRecord></ResourceRecords>
+      <ResourceRecords>%s</ResourceRecords>
     </ResourceRecordSet>
   </Change></Changes></ChangeBatch>
 </ChangeResourceRecordSetsRequest>`,
-		xmlEscape(action), xmlEscape(rrName), xmlEscape(info.Type), ttl, xmlEscape(info.Value))
+		xmlEscape(action), xmlEscape(rrName), xmlEscape(recordType), ttl, recs.String())
 
-	_, err = c.doRequest(ctx, http.MethodPost, "/2013-04-01"+zoneID+"/rrset/", nil, []byte(xmlBody))
+	_, err := c.doRequest(ctx, http.MethodPost, "/2013-04-01"+zoneID+"/rrset/", nil, []byte(xmlBody))
 	return err
 }
 
@@ -217,23 +368,34 @@ func (c *Client) resolveRecord(ctx context.Context, fulldomain, zoneHint string)
 	return "", "", "", fmt.Errorf("route53 hosted zone not found for %s", fulldomain)
 }
 
-// findHostedZone 按域名查找 Hosted Zone。
+// findHostedZone 按域名查找 Hosted Zone（跟随 Marker 翻页）。
 func (c *Client) findHostedZone(ctx context.Context, zone string) (id, name string, err error) {
-	body, err := c.doRequest(ctx, http.MethodGet, "/2013-04-01/hostedzone", nil, nil)
-	if err != nil {
-		return "", "", err
-	}
-	var resp listHostedZonesResponse
-	if err := xml.Unmarshal(body, &resp); err != nil {
-		return "", "", fmt.Errorf("failed to decode hosted zones: %w", err)
-	}
 	want := zone + "."
-	for _, z := range resp.Zones {
-		if strings.EqualFold(z.Name, want) {
-			return z.ID, z.Name, nil
+	q := url.Values{}
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		body, err := c.doRequest(ctx, http.MethodGet, "/2013-04-01/hostedzone", q, nil)
+		if err != nil {
+			return "", "", err
 		}
+		var resp listHostedZonesResponse
+		if err := xml.Unmarshal(body, &resp); err != nil {
+			return "", "", fmt.Errorf("failed to decode hosted zones: %w", err)
+		}
+		for _, z := range resp.Zones {
+			if strings.EqualFold(z.Name, want) {
+				return z.ID, z.Name, nil
+			}
+		}
+		if !resp.IsTruncated {
+			return "", "", nil
+		}
+		if resp.NextMarker == "" {
+			return "", "", fmt.Errorf("route53 hosted zone pagination truncated without marker")
+		}
+		q.Set("marker", resp.NextMarker)
 	}
-	return "", "", nil
+	return "", "", fmt.Errorf("route53: hosted zone pagination exceeded maxPages=%d", maxPages)
 }
 
 // doRequest 执行已签名的 Route 53 HTTP 请求。
