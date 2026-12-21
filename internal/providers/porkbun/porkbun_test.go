@@ -10,13 +10,13 @@ import (
 	"github.com/notes-bin/ddns6/internal/ddns"
 )
 
-// TestClient_GetRecords 验证 retrieveByType 整区列出、PathEscape 与认证体。
+// TestClient_GetRecords 验证 retrieve 整区列出、按类型过滤、PathEscape 与认证体。
 func TestClient_GetRecords(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
 		}
-		if !strings.HasSuffix(r.URL.Path, "/retrieveByType/example.com/AAAA") {
+		if !strings.HasSuffix(r.URL.Path, "/retrieve/example.com") {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		// 验证认证信息
@@ -28,7 +28,8 @@ func TestClient_GetRecords(t *testing.T) {
 		json.NewEncoder(w).Encode(apiResponse{
 			Status: "SUCCESS",
 			Records: []dnsRecord{
-				{Name: "www", Type: "AAAA", Content: "2001:db8::1", TTL: "600"},
+				{Name: "www.example.com", Type: "AAAA", Content: "2001:db8::1", TTL: "600"},
+				{Name: "www.example.com", Type: "A", Content: "192.0.2.1", TTL: "600"},
 			},
 		})
 	}))
@@ -50,7 +51,7 @@ func TestClient_GetRecords(t *testing.T) {
 // TestClient_GetRecords_MultiPartTLD 验证多段 TLD 根域不误拆。
 func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/retrieveByType/example.co.uk/AAAA") {
+		if !strings.HasSuffix(r.URL.Path, "/retrieve/example.co.uk") {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
 		json.NewEncoder(w).Encode(apiResponse{

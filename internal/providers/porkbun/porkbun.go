@@ -1,6 +1,6 @@
 // Package porkbun 实现 Porkbun DNS API v3 的 ddns.DNSProvider。
 //
-// API Key/Secret 写入 JSON 请求体；GetRecords 对配置根域按类型整区 retrieveByType。
+// API Key/Secret 写入 JSON 请求体；GetRecords 用 retrieve/{domain} 列出整区后再按类型过滤。
 //
 // 构造：NewClient(apiKey, secretAPIKey, opts…)。
 package porkbun
@@ -70,6 +70,7 @@ func WithHTTPClient(httpClient *http.Client) Option {
 
 // dnsRecord 表示 Porkbun DNS 记录；API 的 TTL 字段为字符串（如 "600"）。
 type dnsRecord struct {
+	ID      string `json:"id,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Type    string `json:"type,omitempty"`
 	Content string `json:"content"`
@@ -119,6 +120,9 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	}
 
 	url := fmt.Sprintf("%s/editByNameType/%s/%s/%s", c.baseURL, urlpkg.PathEscape(domain), urlpkg.PathEscape(record.Type), urlpkg.PathEscape(subDomain))
+	if record.ID != "" {
+		url = fmt.Sprintf("%s/edit/%s/%s", c.baseURL, urlpkg.PathEscape(domain), urlpkg.PathEscape(record.ID))
+	}
 	slog.Debug("modifying Porkbun DNS record", "module", "porkbun", "domain", domain, "name", subDomain, "type", record.Type)
 
 	var resp apiResponse
@@ -143,6 +147,9 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 		rtype = "AAAA"
 	}
 	url := fmt.Sprintf("%s/deleteByNameType/%s/%s/%s", c.baseURL, urlpkg.PathEscape(domain), urlpkg.PathEscape(rtype), urlpkg.PathEscape(subDomain))
+	if record.ID != "" {
+		url = fmt.Sprintf("%s/delete/%s/%s", c.baseURL, urlpkg.PathEscape(domain), urlpkg.PathEscape(record.ID))
+	}
 	slog.Debug("deleting Porkbun DNS record", "module", "porkbun", "domain", domain, "name", subDomain, "type", rtype)
 
 	var resp apiResponse
@@ -159,12 +166,12 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 }
 
 // GetRecords 查询 DNS 记录。
-// fulldomain 已是配置根域，整段作为 domain；用 retrieveByType 按类型整区列出。
-// 路径中的 domain / type 均经 PathEscape。
+// fulldomain 已是配置根域，整段作为 domain；retrieve 列出整区后按类型过滤。
+// 空 recordType 返回全部类型。路径中的 domain 经 PathEscape。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
 
-	url := fmt.Sprintf("%s/retrieveByType/%s/%s", c.baseURL, urlpkg.PathEscape(domain), urlpkg.PathEscape(recordType))
+	url := fmt.Sprintf("%s/retrieve/%s", c.baseURL, urlpkg.PathEscape(domain))
 	slog.Debug("querying Porkbun DNS records", "module", "porkbun", "domain", domain, "type", recordType)
 
 	var resp apiResponse
@@ -178,7 +185,11 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(resp.Records))
 	for _, r := range resp.Records {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+			continue
+		}
 		result = append(result, ddns.RecordInfo{
+			ID:    r.ID,
 			Name:  strings.TrimSuffix(r.Name, "."),
 			Zone:  domain,
 			Type:  r.Type,
