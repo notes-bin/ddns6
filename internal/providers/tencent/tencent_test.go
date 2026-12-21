@@ -180,7 +180,7 @@ func TestGetRootDomain_ProbeFallback(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("X-TC-Action") {
 		case "DescribeDomainList":
-			w.Write([]byte(`{"Response":{"Error":{"Code":"AuthFailure","Message":"fail"}}}`))
+			w.Write([]byte(`{"Response":{"Error":{"Code":"InternalError","Message":"fail"}}}`))
 		case "DescribeRecordList":
 			listCalls++
 			w.Write([]byte(`{"Response":{"RecordList":[]}}`))

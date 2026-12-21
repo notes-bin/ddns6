@@ -202,7 +202,7 @@ func (ds *DNSPod) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 		}
 		// 遍历匹配目标子域名与类型的记录
 		for _, r := range records {
-			if r.RecordType != record.Type {
+			if !strings.EqualFold(r.RecordType, record.Type) {
 				continue
 			}
 			got := r.SubDomain
@@ -329,7 +329,7 @@ func (ds *DNSPod) GetRecords(ctx context.Context, fulldomain, recordType string)
 
 	result := make([]ddns.RecordInfo, 0, len(records))
 	for _, r := range records {
-		if recordType != "" && r.RecordType != recordType {
+		if recordType != "" && !strings.EqualFold(r.RecordType, recordType) {
 			continue
 		}
 
@@ -387,16 +387,24 @@ func (ds *DNSPod) getRootDomain(ctx context.Context, domain, zoneHint string) (s
 	// 优先账户域名列表匹配，避免无效 Domain 探测触发 DomainInvalid
 	domains, err := ds.getDomainList(ctx)
 	if err == nil {
+		bestRoot, bestSub := "", ""
 		for _, d := range domains {
-			if d.Name == domain {
-				slog.Info("Tencent root domain found (exact match)", "module", "tencent", "root", domain)
-				return domain, "@", nil
+			name := strings.ToLower(strings.TrimSuffix(d.Name, "."))
+			if name == strings.ToLower(domain) {
+				if len(name) > len(bestRoot) {
+					bestRoot, bestSub = d.Name, "@"
+				}
+				continue
 			}
-			if subDomain, ok := strings.CutSuffix(domain, "."+d.Name); ok {
-				root := d.Name
-				slog.Info("Tencent root domain found", "module", "tencent", "root", root, "subdomain", subDomain)
-				return root, subDomain, nil
+			if subDomain, ok := strings.CutSuffix(strings.ToLower(domain), "."+name); ok {
+				if len(name) > len(bestRoot) {
+					bestRoot, bestSub = d.Name, subDomain
+				}
 			}
+		}
+		if bestRoot != "" {
+			slog.Info("Tencent root domain found", "module", "tencent", "root", bestRoot, "subdomain", bestSub)
+			return bestRoot, bestSub, nil
 		}
 
 		domainNames := make([]string, 0, len(domains))
@@ -405,6 +413,9 @@ func (ds *DNSPod) getRootDomain(ctx context.Context, domain, zoneHint string) (s
 		}
 		return "", "", fmt.Errorf("domain %q not found in account, available domains: %v; please add it in tencent cloud dnspod console", domain, domainNames)
 	}
+	if isTencentAuthError(err) {
+		return "", "", err
+	}
 
 	slog.Warn("DescribeDomainList failed, falling back to probing", "module", "tencent", "err", err)
 	parts := strings.Split(domain, ".")
@@ -412,11 +423,14 @@ func (ds *DNSPod) getRootDomain(ctx context.Context, domain, zoneHint string) (s
 		h := strings.Join(parts[i+1:], ".")
 		slog.Debug("probing Tencent root domain", "module", "tencent", "domain", h)
 
-		_, err := ds.describeRecords(ctx, h, "@")
-		if err == nil {
+		_, probeErr := ds.describeRecords(ctx, h, "@")
+		if probeErr == nil {
 			subDomain := strings.Join(parts[:i+1], ".")
 			slog.Info("Tencent root domain found (probe)", "module", "tencent", "root", h, "subdomain", subDomain)
 			return h, subDomain, nil
+		}
+		if !isTencentDomainMissing(probeErr) {
+			return "", "", probeErr
 		}
 	}
 
@@ -424,25 +438,67 @@ func (ds *DNSPod) getRootDomain(ctx context.Context, domain, zoneHint string) (s
 	if err == nil {
 		return domain, "@", nil
 	}
+	if !isTencentDomainMissing(err) {
+		return "", "", err
+	}
 
 	return "", "", fmt.Errorf("could not find root domain for %s", domain)
+}
+
+// isTencentDomainMissing 判断探测失败是否仅为域名不存在。
+func isTencentDomainMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "domainnotexist") ||
+		strings.Contains(msg, "invaliddomain") ||
+		strings.Contains(msg, "domain not exist") ||
+		strings.Contains(msg, "domaininvalid")
+}
+
+// isTencentAuthError 判断是否为鉴权/权限失败，禁止降级探测。
+func isTencentAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "authfailure") ||
+		strings.Contains(msg, "unauthorized") ||
+		strings.Contains(msg, "status 401") ||
+		strings.Contains(msg, "status 403")
 }
 
 // describeRecords 调用 DescribeRecordList；subDomain 非 "@" 时再按主机名本地过滤。
 func (ds *DNSPod) describeRecords(ctx context.Context, domain, subDomain string) ([]dnsRecord, error) {
 	slog.Debug("querying Tencent DNS records", "module", "tencent", "domain", domain, "subdomain", subDomain)
 
-	payload := map[string]any{"Domain": domain, "Limit": 3000}
-	slog.Debug("DescribeRecordList payload", "module", "tencent", "json", fmt.Sprintf("%v", payload))
-
-	var response struct {
-		RecordList []dnsRecord `json:"RecordList"`
+	const pageSize = 3000
+	const maxPages = 1000
+	var recordList []dnsRecord
+	for page := 0; page < maxPages; page++ {
+		payload := map[string]any{"Domain": domain, "Limit": pageSize, "Offset": page * pageSize}
+		slog.Debug("DescribeRecordList payload", "module", "tencent", "json", fmt.Sprintf("%v", payload))
+		var response struct {
+			RecordCountInfo struct {
+				TotalCount int `json:"TotalCount"`
+			} `json:"RecordCountInfo"`
+			RecordList []dnsRecord `json:"RecordList"`
+		}
+		if err := ds.makeRequest(ctx, "DescribeRecordList", payload, &response); err != nil {
+			return nil, err
+		}
+		recordList = append(recordList, response.RecordList...)
+		if response.RecordCountInfo.TotalCount > 0 && len(recordList) >= response.RecordCountInfo.TotalCount {
+			break
+		}
+		if len(response.RecordList) < pageSize {
+			break
+		}
+		if page == maxPages-1 {
+			return nil, fmt.Errorf("tencent: records pagination exceeded maxPages=%d", maxPages)
+		}
 	}
-	if err := ds.makeRequest(ctx, "DescribeRecordList", payload, &response); err != nil {
-		return nil, err
-	}
-
-	recordList := response.RecordList
 
 	if subDomain == "@" {
 		return recordList, nil
@@ -459,20 +515,39 @@ func (ds *DNSPod) describeRecords(ctx context.Context, domain, subDomain string)
 
 // getDomainList 获取账户下域名列表，供 getRootDomain 匹配。
 func (ds *DNSPod) getDomainList(ctx context.Context) ([]domainListItem, error) {
-	payload := map[string]any{
-		"Type":  "ALL",
-		"Limit": 3000,
+	const pageSize = 3000
+	const maxPages = 1000
+	var all []domainListItem
+	for page := 0; page < maxPages; page++ {
+		payload := map[string]any{
+			"Type":   "ALL",
+			"Limit":  pageSize,
+			"Offset": page * pageSize,
+		}
+		var resp struct {
+			DomainCountInfo struct {
+				DomainTotal int `json:"DomainTotal"`
+			} `json:"DomainCountInfo"`
+			DomainList []domainListItem `json:"DomainList"`
+		}
+		err := ds.makeRequest(ctx, "DescribeDomainList", payload, &resp)
+		if err != nil {
+			slog.Warn("DescribeDomainList failed, will fall back to domain probing", "module", "tencent", "err", err)
+			return nil, err
+		}
+		all = append(all, resp.DomainList...)
+		if resp.DomainCountInfo.DomainTotal > 0 && len(all) >= resp.DomainCountInfo.DomainTotal {
+			break
+		}
+		if len(resp.DomainList) < pageSize {
+			break
+		}
+		if page == maxPages-1 {
+			return nil, fmt.Errorf("tencent: domain list pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
-	var resp struct {
-		DomainList []domainListItem `json:"DomainList"`
-	}
-	err := ds.makeRequest(ctx, "DescribeDomainList", payload, &resp)
-	if err != nil {
-		slog.Warn("DescribeDomainList failed, will fall back to domain probing", "module", "tencent", "err", err)
-		return nil, err
-	}
-
+	resp := struct{ DomainList []domainListItem }{DomainList: all}
 	if len(resp.DomainList) == 0 {
 		slog.Warn("DescribeDomainList returned empty domain list", "module", "tencent")
 	} else {
