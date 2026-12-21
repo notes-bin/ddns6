@@ -167,3 +167,27 @@ func TestApiError(t *testing.T) {
 		t.Errorf("error should include API message: %v", err)
 	}
 }
+
+// TestGetZoneID_AuthErrorNotMasked 验证 zone 探测遇到鉴权失败时立即返回，不伪装成 not found。
+func TestGetZoneID_AuthErrorNotMasked(t *testing.T) {
+	var hits int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"success": false, "errors": [{"code": 9109, "message": "Invalid access token"}]}`))
+	}))
+	defer ts.Close()
+
+	client := NewClient(WithAPIToken("bad-token"), WithBaseURL(ts.URL))
+	_, err := client.getZoneID(t.Context(), "www.example.com", "")
+	if err == nil {
+		t.Fatal("expected auth error, got nil")
+	}
+	if strings.Contains(err.Error(), "could not find zone id") {
+		t.Fatalf("auth error was masked as zone not found: %v", err)
+	}
+	if hits != 1 {
+		t.Fatalf("auth failure should abort after first probe, hits=%d", hits)
+	}
+}

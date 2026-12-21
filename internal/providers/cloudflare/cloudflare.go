@@ -230,8 +230,9 @@ func (c *Client) listDNSRecords(ctx context.Context, zoneID, name, rtype, conten
 	var allRecords []dnsRecord
 	var lastInfo *resultInfo
 	page := 1
+	const maxPages = 1000
 
-	for {
+	for page <= maxPages {
 		query := url.Values{}
 		query.Set("type", rtype)
 		if name != "" {
@@ -252,12 +253,12 @@ func (c *Client) listDNSRecords(ctx context.Context, zoneID, name, rtype, conten
 		lastInfo = info
 
 		if info == nil || page >= info.TotalPages {
-			break
+			return allRecords, lastInfo, nil
 		}
 		page++
 	}
 
-	return allRecords, lastInfo, nil
+	return nil, nil, fmt.Errorf("cloudflare: pagination exceeded maxPages=%d", maxPages)
 }
 
 // getRecords 获取指定类型的 DNS 记录。
@@ -370,9 +371,23 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 		}
 	}
 
+	try := func(zone string) (string, bool, error) {
+		zoneID, err := c.findZoneID(ctx, zone)
+		if err == nil {
+			return zoneID, true, nil
+		}
+		if isZoneNotFound(err) {
+			return "", false, nil
+		}
+		// 鉴权/网络/5xx 立即中止，避免误报 zone not found
+		return "", false, err
+	}
+
 	// 已知根域名时直接按名查找，避免逐级后缀探测
 	if zoneHint != "" || root != domain {
-		if zoneID, err := c.findZoneID(ctx, root); err == nil {
+		if zoneID, ok, err := try(root); err != nil {
+			return "", err
+		} else if ok {
 			c.zoneCache.Store(root, zoneID)
 			return zoneID, nil
 		}
@@ -381,21 +396,32 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 	parts := strings.Split(domain, ".")
 	for i := range len(parts) - 1 {
 		zone := strings.Join(parts[i+1:], ".")
-		zoneID, err := c.findZoneID(ctx, zone)
-		if err == nil {
+		zoneID, ok, err := try(zone)
+		if err != nil {
+			return "", err
+		}
+		if ok {
 			c.zoneCache.Store(zone, zoneID)
 			c.zoneCache.Store(root, zoneID)
 			return zoneID, nil
 		}
 	}
 
-	zoneID, err := c.findZoneID(ctx, domain)
-	if err == nil {
+	zoneID, ok, err := try(domain)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		c.zoneCache.Store(domain, zoneID)
 		return zoneID, nil
 	}
 
 	return "", fmt.Errorf("could not find zone id for domain %s", domain)
+}
+
+// isZoneNotFound 判断 findZoneID 的「未找到」错误（非鉴权失败）。
+func isZoneNotFound(err error) bool {
+	return err != nil && err.Error() == "zone not found"
 }
 
 // findZoneID 按 zone 名称查找 Zone ID（结果写入 zoneCache）。
@@ -421,7 +447,7 @@ func (c *Client) findZoneID(ctx context.Context, zone string) (string, error) {
 	}
 
 	for _, z := range result {
-		if z.Name == zone {
+		if strings.EqualFold(z.Name, zone) {
 			slog.Info("Cloudflare zone found", "module", "cloudflare", "zone", zone, "zone_id", z.ID)
 			return z.ID, nil
 		}
