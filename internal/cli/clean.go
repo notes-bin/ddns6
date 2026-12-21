@@ -86,10 +86,9 @@ func handleClean(cmd *cobra.Command, domains []*ddns.Domain, p ddns.DNSProvider)
 		return fmt.Errorf("invalid --yes flag: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(commandContext(cmd), 60*time.Second)
-	defer cancel()
-
-	toDelete, err := ddns.CollectMatchingRecords(ctx, p, domains, recordType, true)
+	queryCtx, queryCancel := context.WithTimeout(commandContext(cmd), 60*time.Second)
+	toDelete, err := ddns.CollectMatchingRecords(queryCtx, p, domains, recordType, true)
+	queryCancel()
 	if err != nil {
 		return fmt.Errorf("failed to query records: %w", err)
 	}
@@ -117,6 +116,10 @@ func handleClean(cmd *cobra.Command, domains []*ddns.Domain, p ddns.DNSProvider)
 			return nil
 		}
 	}
+
+	// 确认完成后再为删除建超时，避免把等待用户输入算进 60 秒
+	ctx, cancel := context.WithTimeout(commandContext(cmd), 60*time.Second)
+	defer cancel()
 
 	// 信号量限制并发，避免压垮上游 API
 	sem := make(chan struct{}, 5)

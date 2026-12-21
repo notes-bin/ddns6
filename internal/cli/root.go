@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/providerreg"
@@ -115,6 +116,15 @@ var rootCmd = &cobra.Command{
 说明: 下方「选项」多为运行参数，新手按上面四步即可，不必先填齐所有 flag。
 更多: ddns6 help tencent   ddns6 run --help   ddns6 init --help`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// 必须在 flag 解析之后应用环境变量：stringArray 的 Set 会把 Changed 置位，
+		// 若在解析前写入，后续 --subdomain 会追加而不是替换。
+		// 使用 cmd.Root() 而非 rootCmd，避免 PersistentPreRunE 与 applyEnvOverrides 形成初始化环。
+		applyEnvOverrides(cmd.Root())
+		// init 使用本地同名 flag，须单独覆盖，否则 DDNS6_* 不会写入预填配置
+		if cmd.Name() == "init" {
+			applyEnvFlags(cmd.Flags())
+		}
+
 		// -V/--version 须在日志初始化前拦截，否则会先打开日志文件再退出
 		showV, err := cmd.Flags().GetBool("version")
 		if err != nil {
@@ -257,7 +267,7 @@ var initCmd = &cobra.Command{
 
 			auth := make(map[string]string)
 			for _, f := range matched.Flags {
-				if v := getString(cmd, f.Name); v != "" {
+				if v := strings.TrimSpace(getString(cmd, f.Name)); v != "" {
 					auth[providerreg.AuthKey(f.Name)] = v
 				}
 			}
@@ -498,9 +508,6 @@ func doInitRootCmd() {
 	pf.String("log-file", "ddns6.log", "日志文件路径；设为空字符串则仅输出到 stderr")
 	pf.String("metrics-addr", "", "Prometheus /metrics 地址（仅 loopback，如 127.0.0.1:9090；空=禁用）")
 
-	// 环境变量仅覆盖尚未被命令行显式设置的默认值
-	applyEnvOverrides()
-
 	rootCmd.AddCommand(&cobra.Command{
 		Use:   "completion [bash|zsh|fish|powershell]",
 		Short: "生成 Shell 自动补全脚本",
@@ -602,30 +609,57 @@ func localizeHelpFlagUsage(cmd *cobra.Command) {
 }
 
 // applyEnvOverrides 在 flag 未被命令行显式设置时，用 DDNS6_* 环境变量覆盖其默认值。
-func applyEnvOverrides() {
+// cmd 应为根命令；测试可传入 rootCmd。
+func applyEnvOverrides(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
+	applyEnvFlags(cmd.PersistentFlags())
+}
 
+// applyEnvFlags 把 DDNS6_* 写入指定 FlagSet（persistent 或 init 本地 flag）。
+func applyEnvFlags(flags *pflag.FlagSet) {
+	if flags == nil {
+		return
+	}
 	for _, f := range envFlagBindings {
 		val, ok := os.LookupEnv(f.envName)
 		if !ok {
 			continue
 		}
-		flag := rootCmd.PersistentFlags().Lookup(f.name)
+		flag := flags.Lookup(f.name)
 		if flag == nil || flag.Changed {
 			continue
 		}
 		switch f.flagType {
-		case "string", "duration", "stringArray":
-			rootCmd.PersistentFlags().Set(f.name, val)
+		case "string", "stringArray":
+			if err := flags.Set(f.name, val); err != nil {
+				slog.Debug("ignore invalid env flag", "env", f.envName, "err", err)
+			}
+		case "duration":
+			// DurationVar 在非法值上 Set 失败后可能留下 0s；先 ParseDuration 再写入
+			if _, err := time.ParseDuration(val); err != nil {
+				continue
+			}
+			if err := flags.Set(f.name, val); err != nil {
+				slog.Debug("ignore invalid env duration", "env", f.envName, "err", err)
+			}
 		case "int":
 			if _, err := strconv.Atoi(val); err == nil {
-				rootCmd.PersistentFlags().Set(f.name, val)
+				if err := flags.Set(f.name, val); err != nil {
+					slog.Debug("ignore invalid env int", "env", f.envName, "err", err)
+				}
 			}
 		case "bool":
 			switch val {
 			case "true", "1":
-				rootCmd.PersistentFlags().Set(f.name, "true")
+				if err := flags.Set(f.name, "true"); err != nil {
+					slog.Debug("ignore invalid env bool", "env", f.envName, "err", err)
+				}
 			case "false", "0":
-				rootCmd.PersistentFlags().Set(f.name, "false")
+				if err := flags.Set(f.name, "false"); err != nil {
+					slog.Debug("ignore invalid env bool", "env", f.envName, "err", err)
+				}
 			}
 		}
 	}

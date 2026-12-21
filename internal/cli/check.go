@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -65,7 +66,7 @@ var checkCmd = &cobra.Command{
 			fmt.Println("\n--- Auth Check ---")
 			missingAuth := false
 			for _, f := range desc.Flags {
-				v := getString(cmd, f.Name)
+				v := strings.TrimSpace(getString(cmd, f.Name))
 				if v == "" {
 					fmt.Printf("--%s is missing\n", f.Name)
 					if !f.IsOptional {
@@ -76,7 +77,7 @@ var checkCmd = &cobra.Command{
 				}
 			}
 
-			domain := getString(cmd, "domain")
+			domain := strings.TrimSpace(getString(cmd, "domain"))
 			if domain == "" {
 				fmt.Println("--domain is missing")
 				return fmt.Errorf("--domain is required")
@@ -111,12 +112,13 @@ var checkCmd = &cobra.Command{
 		}
 		fmt.Printf("Config loaded successfully\n\n")
 
-		return checkFromConfig(commandContext(cmd), cfg)
+		return checkFromConfig(commandContext(cmd), cmd, cfg)
 	},
 }
 
 // checkFromConfig 校验配置字段后创建 Provider，并以查询 AAAA 探测 API。
-func checkFromConfig(ctx context.Context, cfg *config.Config) error {
+// cmd 非空时，Changed 的 --domain/--subdomain/--ttl 覆盖配置（与 runWithConfig 一致）。
+func checkFromConfig(ctx context.Context, cmd *cobra.Command, cfg *config.Config) error {
 	fmt.Println("--- Config Validation ---")
 	if cfg.Provider != "" {
 		fmt.Printf("provider: %s\n", cfg.Provider)
@@ -124,14 +126,34 @@ func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 		fmt.Println("provider: empty")
 		return fmt.Errorf("provider is empty")
 	}
-	if cfg.Domain != "" {
-		fmt.Printf("domain: %s\n", cfg.Domain)
+	domainName := cfg.Domain
+	subdomains := cfg.Subdomains
+	ttl := cfg.EffectiveTTL()
+	if cmd != nil {
+		if cmd.Flags().Changed("domain") {
+			if v, err := cmd.Flags().GetString("domain"); err == nil && strings.TrimSpace(v) != "" {
+				domainName = v
+			}
+		}
+		if cmd.Flags().Changed("subdomain") {
+			if v, err := cmd.Flags().GetStringArray("subdomain"); err == nil && len(v) > 0 {
+				subdomains = v
+			}
+		}
+		if cmd.Flags().Changed("ttl") {
+			if v, err := cmd.Flags().GetInt("ttl"); err == nil {
+				ttl = v
+			}
+		}
+	}
+	if domainName != "" {
+		fmt.Printf("domain: %s\n", domainName)
 	} else {
 		fmt.Println("domain: empty")
 		return fmt.Errorf("domain is empty")
 	}
-	if len(cfg.Subdomains) > 0 {
-		fmt.Printf("subdomains: %v\n", cfg.Subdomains)
+	if len(subdomains) > 0 {
+		fmt.Printf("subdomains: %v\n", subdomains)
 	} else {
 		fmt.Println("subdomains: none (will default to @)")
 	}
@@ -151,7 +173,7 @@ func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 	}
 	fmt.Printf("interval: %s\n", interval)
 	fmt.Printf("interface: %s\n", cfg.Interface)
-	fmt.Printf("ttl: %d\n", cfg.EffectiveTTL())
+	fmt.Printf("ttl: %d\n", ttl)
 
 	desc, ok := providerreg.Lookup(cfg.Provider)
 	if !ok {
@@ -173,7 +195,7 @@ func checkFromConfig(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}
 
-	domains := buildDomains(cfg.Domain, cfg.Subdomains, cfg.EffectiveTTL())
+	domains := buildDomains(domainName, subdomains, ttl)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 

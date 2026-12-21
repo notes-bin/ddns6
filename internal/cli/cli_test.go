@@ -33,7 +33,7 @@ func TestApplyEnvOverrides(t *testing.T) {
 		}
 	}
 
-	applyEnvOverrides()
+	applyEnvOverrides(rootCmd)
 
 	checks := []struct {
 		name string
@@ -61,6 +61,9 @@ func TestApplyEnvOverrides(t *testing.T) {
 			}
 		}
 	}
+	if v, err := rootCmd.PersistentFlags().GetDuration("interval"); err != nil || v.String() != "7m0s" {
+		t.Errorf("interval = %v (%v), want 7m", v, err)
+	}
 }
 
 // TestApplyEnvOverrides_BoolFalseAndBadInt 验证 DEBUG=0 生效，且非法 TTL 环境变量被忽略。
@@ -79,13 +82,55 @@ func TestApplyEnvOverrides_BoolFalseAndBadInt(t *testing.T) {
 		f.Changed = false
 	}
 
-	applyEnvOverrides()
+	applyEnvOverrides(rootCmd)
 
 	if v, _ := rootCmd.PersistentFlags().GetBool("debug"); v {
 		t.Error("DDNS6_DEBUG=0 后 debug 应为 false")
 	}
 	if v, _ := rootCmd.PersistentFlags().GetInt("ttl"); v != 600 {
 		t.Errorf("非法 TTL 环境变量应被忽略, got %d", v)
+	}
+}
+
+// TestApplyEnvOverrides_BadInterval 验证非法 DDNS6_INTERVAL 被忽略，不把 interval 写成 0s。
+func TestApplyEnvOverrides_BadInterval(t *testing.T) {
+	initRootCmd()
+	t.Setenv("DDNS6_INTERVAL", "not-a-duration")
+	if f := rootCmd.PersistentFlags().Lookup("interval"); f != nil {
+		rootCmd.PersistentFlags().Set("interval", "5m")
+		f.Changed = false
+	}
+	applyEnvOverrides(rootCmd)
+	got, err := rootCmd.PersistentFlags().GetDuration("interval")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "5m0s" && got.String() != "5m" {
+		t.Errorf("非法 interval 环境变量应被忽略, got %s", got)
+	}
+}
+
+// TestApplyEnvOverrides_InitLocalFlags 验证 init 本地 flag 也能吃到 DDNS6_*。
+func TestApplyEnvOverrides_InitLocalFlags(t *testing.T) {
+	initRootCmd()
+	t.Setenv("DDNS6_DOMAIN", "from-env.example")
+	t.Setenv("DDNS6_INTERVAL", "9m")
+	if f := initCmd.Flags().Lookup("domain"); f != nil {
+		f.Changed = false
+		_ = initCmd.Flags().Set("domain", "")
+		f.Changed = false
+	}
+	if f := initCmd.Flags().Lookup("interval"); f != nil {
+		f.Changed = false
+		_ = initCmd.Flags().Set("interval", "")
+		f.Changed = false
+	}
+	applyEnvFlags(initCmd.Flags())
+	if v, _ := initCmd.Flags().GetString("domain"); v != "from-env.example" {
+		t.Errorf("init domain = %q, want from-env.example", v)
+	}
+	if v, _ := initCmd.Flags().GetString("interval"); v != "9m" {
+		t.Errorf("init interval = %q, want 9m", v)
 	}
 }
 

@@ -116,7 +116,9 @@ func stubServiceRunner(t *testing.T, fn func([]*ddns.Domain, ddns.DNSProvider, t
 			return nil
 		}
 	}
-	serviceRunner = fn
+	serviceRunner = func(_ context.Context, domains []*ddns.Domain, p ddns.DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
+		return fn(domains, p, interval, fetchers, iface, metricsAddr)
+	}
 }
 
 // writeTestConfig 在临时 HOME 下写入最小可用 ~/.ddns6/config.yaml。
@@ -368,7 +370,7 @@ func TestCheckFromConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var gotErr error
 			out := captureStdout(t, func() {
-				gotErr = checkFromConfig(t.Context(), tt.cfg)
+				gotErr = checkFromConfig(t.Context(), nil, tt.cfg)
 			})
 			requireContains(t, out, tt.substr)
 			if gotErr == nil {
@@ -392,7 +394,7 @@ func TestCheckFromConfig_APIPath(t *testing.T) {
 	}
 	var gotErr error
 	out := captureStdout(t, func() {
-		gotErr = checkFromConfig(t.Context(), cfg)
+		gotErr = checkFromConfig(t.Context(), nil, cfg)
 	})
 	requireContains(t, out, "Provider 'cloudflare' is valid", "API Connectivity Test")
 	if gotErr == nil {

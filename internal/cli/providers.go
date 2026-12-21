@@ -20,6 +20,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
+	"github.com/notes-bin/ddns6/internal/ipaddr"
 	"github.com/notes-bin/ddns6/internal/providerreg"
 	_ "github.com/notes-bin/ddns6/internal/providers/all" // 触发全部运营商自注册
 )
@@ -30,7 +31,10 @@ func isUpdateOnlyProvider(name string) bool {
 }
 
 // serviceRunner 启动 DDNS 服务；测试可替换，避免真实网络与长阻塞。
-var serviceRunner = ddns.RunService
+// 传入命令 context，使 ExecuteContext 的 SIGINT/SIGTERM 能取消启动期同步。
+var serviceRunner = func(ctx context.Context, domains []*ddns.Domain, p ddns.DNSProvider, interval time.Duration, fetchers []ipaddr.IPv6Fetcher, iface, metricsAddr string) error {
+	return ddns.RunServiceContext(ctx, domains, p, interval, fetchers, iface, metricsAddr)
+}
 
 // registerProviders 把 registry 中每家运营商注册为 run 的子命令。
 func registerProviders() {
@@ -69,7 +73,7 @@ func registerProviders() {
 					return err
 				}
 				iface := getString(cmd, "interface")
-				return serviceRunner(domains, task, getDuration(cmd, "interval"), ddns.DefaultIPv6Fetchers(), iface, getString(cmd, "metrics-addr"))
+				return serviceRunner(commandContext(cmd), domains, task, getDuration(cmd, "interval"), ddns.DefaultIPv6Fetchers(), iface, getString(cmd, "metrics-addr"))
 			},
 		}
 		for _, f := range p.Flags {
@@ -260,7 +264,30 @@ func runWithConfig(cmd *cobra.Command, commandName string, handler func(cmd *cob
 		return fmt.Errorf("%s does not support '%s' via api - %s only provides update endpoints, use its web panel to manage records", cfg.Provider, commandName, cfg.Provider)
 	}
 
-	domains := buildDomains(cfg.Domain, cfg.Subdomains, cfg.EffectiveTTL())
+	domainName := cfg.Domain
+	subdomains := cfg.Subdomains
+	ttl := cfg.EffectiveTTL()
+	if cmd != nil {
+		if cmd.Flags().Changed("domain") {
+			if v, err := cmd.Flags().GetString("domain"); err == nil && strings.TrimSpace(v) != "" {
+				domainName = v
+			}
+		}
+		if cmd.Flags().Changed("subdomain") {
+			if v, err := cmd.Flags().GetStringArray("subdomain"); err == nil && len(v) > 0 {
+				subdomains = v
+			}
+		}
+		if cmd.Flags().Changed("ttl") {
+			if v, err := cmd.Flags().GetInt("ttl"); err == nil {
+				ttl = v
+			}
+		}
+	}
+	domains := buildDomains(domainName, subdomains, ttl)
+	if len(domains) == 0 || domains[0].Domain == "" {
+		return fmt.Errorf("domain is empty after normalization")
+	}
 	p, err := createProviderFromConfig(cfg)
 	if err != nil {
 		return err
@@ -297,7 +324,7 @@ func runServiceFromConfigHandler(cmd *cobra.Command, cfg *config.Config, domains
 		metricsAddr = getString(cmd, "metrics-addr")
 	}
 
-	return serviceRunner(domains, p, interval, ddns.DefaultIPv6Fetchers(), iface, metricsAddr)
+	return serviceRunner(commandContext(cmd), domains, p, interval, ddns.DefaultIPv6Fetchers(), iface, metricsAddr)
 }
 
 // createProviderFromConfig 按 cfg.Provider 在 registry 中查找并构造。
@@ -341,7 +368,7 @@ func createDomainConfigs(cmd *cobra.Command) ([]*ddns.Domain, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid --domain flag: %w", err)
 	}
-	if domainName == "" {
+	if strings.TrimSpace(domainName) == "" {
 		return nil, fmt.Errorf("--domain is required (e.g. --domain example.com)")
 	}
 
@@ -358,14 +385,21 @@ func createDomainConfigs(cmd *cobra.Command) ([]*ddns.Domain, error) {
 		return nil, fmt.Errorf("invalid --ttl flag: %w", err)
 	}
 
-	return buildDomains(domainName, subdomains, ttl), nil
+	domains := buildDomains(domainName, subdomains, ttl)
+	if len(domains) == 0 || domains[0].Domain == "" {
+		return nil, fmt.Errorf("--domain is required (e.g. --domain example.com)")
+	}
+	return domains, nil
 }
 
 // buildDomains 为每个子域名生成 Type=AAAA 的 Domain。
+// 域名按 DNS 惯例规范为小写、去尾点，避免与 API 返回名大小写不一致导致漏匹配。
 func buildDomains(domain string, subdomains []string, ttl int) []*ddns.Domain {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	seen := make(map[string]struct{}, len(subdomains))
 	out := make([]*ddns.Domain, 0, len(subdomains))
 	for _, sd := range subdomains {
+		sd = strings.ToLower(strings.TrimSpace(sd))
 		if sd == "" {
 			sd = "@"
 		}

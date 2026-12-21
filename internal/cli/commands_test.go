@@ -177,7 +177,7 @@ func TestApplyEnvOverrides_SkipWhenChanged(t *testing.T) {
 	}
 	rootCmd.PersistentFlags().Set("domain", "from-cli.com")
 	f.Changed = true
-	applyEnvOverrides()
+	applyEnvOverrides(rootCmd)
 	if v, _ := rootCmd.PersistentFlags().GetString("domain"); v != "from-cli.com" {
 		t.Errorf("已 Changed 时不应被环境变量覆盖, got %q", v)
 	}
@@ -346,7 +346,7 @@ func TestCheckFromConfig_EmptySubdomainsAndBadInterval(t *testing.T) {
 	}
 	var gotErr error
 	out := captureStdout(t, func() {
-		gotErr = checkFromConfig(t.Context(), cfg)
+		gotErr = checkFromConfig(t.Context(), nil, cfg)
 	})
 	requireContains(t, out, "subdomains: none", "interval: invalid")
 	requireErrContains(t, gotErr, "invalid interval")

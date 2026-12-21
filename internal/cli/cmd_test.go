@@ -82,6 +82,17 @@ func TestBuildDomains_ZeroTTL(t *testing.T) {
 	}
 }
 
+// TestBuildDomains_NormalizesCase 验证根域与子域规范为小写并去掉尾点。
+func TestBuildDomains_NormalizesCase(t *testing.T) {
+	domains := buildDomains("Example.COM.", []string{"WWW", "@"}, 600)
+	if len(domains) != 2 {
+		t.Fatalf("期望 2 个域名, 得到 %d", len(domains))
+	}
+	if domains[0].Domain != "example.com" || domains[0].SubDomain != "www" {
+		t.Errorf("got Domain=%q SubDomain=%q, want example.com/www", domains[0].Domain, domains[0].SubDomain)
+	}
+}
+
 // TestBuildDomains_TypeIsAlwaysAAAA 验证 Domain.Type 固定为 AAAA。
 func TestBuildDomains_TypeIsAlwaysAAAA(t *testing.T) {
 
