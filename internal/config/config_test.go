@@ -23,7 +23,7 @@ func configDirForTest(t *testing.T, dir string) string {
 func writeConfig(t *testing.T, dir, content string) {
 	t.Helper()
 	cfgDir := filepath.Join(dir, ".ddns6")
-	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+	if err := os.MkdirAll(cfgDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(content), 0600); err != nil {
@@ -323,6 +323,22 @@ func TestGenerate_Success(t *testing.T) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("Generate() 应创建 config.yaml")
 	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0600 {
+			t.Errorf("config.yaml 权限 = %03o, want 0600", fi.Mode().Perm())
+		}
+		di, err := os.Stat(filepath.Join(tmpDir, ".ddns6"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if di.Mode().Perm() != 0700 {
+			t.Errorf(".ddns6 权限 = %03o, want 0700", di.Mode().Perm())
+		}
+	}
 }
 
 // TestGenerate_AlreadyExists 验证已存在配置时拒绝覆盖。
@@ -399,5 +415,28 @@ func TestLoad_RejectsWorldReadable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "world/group-readable") {
 		t.Fatalf("错误应提示权限过宽: %v", err)
+	}
+}
+
+// TestGenerate_RejectsWritableDir 验证已存在的 group/other 可写配置目录时 Generate fail-closed。
+func TestGenerate_RejectsWritableDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不检查 Unix 权限位")
+	}
+	tmpDir := t.TempDir()
+	configDirForTest(t, tmpDir)
+	cfgDir := filepath.Join(tmpDir, ".ddns6")
+	if err := os.MkdirAll(cfgDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cfgDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	err := Generate(InitParams{Domain: "example.com"})
+	if err == nil {
+		t.Fatal("可写目录应拒绝 Generate")
+	}
+	if !strings.Contains(err.Error(), "group/other-writable") {
+		t.Fatalf("错误应提示目录权限过宽: %v", err)
 	}
 }

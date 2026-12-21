@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -89,24 +90,43 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("config file not found at %s (use 'ddns6 init' to create one)", path)
 		}
-		return nil, fmt.Errorf("cannot read config file %s: %w", path, err)
+		return nil, fmt.Errorf("cannot open config file %s: %w", path, err)
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("cannot stat config file %s: %w", path, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("config path %s is not a regular file", path)
 	}
 
-	// fail-closed：无法 Stat 或权限过宽时拒绝加载（含凭据的配置）
+	// fail-closed：对已打开的同一 inode 查权限，避免 Stat 后再 Read 被替换
 	if runtime.GOOS != "windows" {
-		fi, err := os.Stat(path)
-		if err != nil {
-			return nil, fmt.Errorf("cannot stat config file %s: %w", path, err)
-		}
 		if fi.Mode().Perm()&0077 != 0 {
 			return nil, fmt.Errorf("config file %s has world/group-readable permissions (%03o); run 'chmod 600 %s' and retry",
 				path, fi.Mode().Perm(), path)
 		}
+		dir := filepath.Dir(path)
+		di, err := os.Stat(dir)
+		if err != nil {
+			return nil, fmt.Errorf("cannot stat config directory %s: %w", dir, err)
+		}
+		if di.Mode().Perm()&0022 != 0 {
+			return nil, fmt.Errorf("config directory %s is group/other-writable (%03o); run 'chmod 700 %s' and retry",
+				dir, di.Mode().Perm(), dir)
+		}
+	}
+
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read config file %s: %w", path, err)
 	}
 
 	var cfg Config
@@ -203,7 +223,7 @@ subdomains:{{if .Subdomains}}{{range .Subdomains}}
 
 # 可选：轮询间隔（格式：数字+单位 s/m/h，默认 5m）
 # 非 Linux：定时轮询使用此间隔
-# Linux：正常由 Netlink 事件驱动；仅当 Netlink 失败回退轮询时生效
+# Linux：Netlink 地址变化与此间隔并行；即使 IP 未变也会定期核对远端记录
 {{if .Interval}}interval: {{yamlScalar .Interval}}{{else}}# interval: 5m{{end}}
 
 # 可选：监听的网络接口（仅 Linux Netlink 模式有效）
@@ -234,6 +254,17 @@ func Generate(params InitParams) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("cannot create config directory %s: %w", dir, err)
 	}
+	// 已存在目录时 MkdirAll 不改权限；与 Load 一样对 group/other 可写 fail-closed
+	if runtime.GOOS != "windows" {
+		di, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("cannot stat config directory %s: %w", dir, err)
+		}
+		if di.Mode().Perm()&0022 != 0 {
+			return fmt.Errorf("config directory %s is group/other-writable (%03o); run 'chmod 700 %s' and retry",
+				dir, di.Mode().Perm(), dir)
+		}
+	}
 
 	tmpl, err := template.New("config").Funcs(template.FuncMap{
 		"yamlScalar": yamlScalar,
@@ -256,8 +287,8 @@ func Generate(params InitParams) error {
 	}
 	written := false
 	defer func() {
-		_ = f.Close()
 		if !written {
+			_ = f.Close()
 			_ = os.Remove(path) // 写失败时清理孤儿文件，避免下次误报 already exists
 		}
 	}()
@@ -266,6 +297,9 @@ func Generate(params InitParams) error {
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("cannot sync config file %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("cannot close config file %s: %w", path, err)
 	}
 	written = true
 
