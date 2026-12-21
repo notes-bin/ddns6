@@ -277,3 +277,12 @@ func TestClient_GetRecords_OfficialJSON(t *testing.T) {
 		t.Fatalf("expected apex + www, got %d: %+v", len(records), records)
 	}
 }
+
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient("token", WithHTTPClient(hc))
+	if c.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}

@@ -1,6 +1,7 @@
 package godaddy
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -149,5 +150,18 @@ func TestMakeRequest(t *testing.T) {
 
 	if result["success"] != true {
 		t.Errorf("Expected success=true, got %v", result["success"])
+	}
+}
+
+// TestIsGoDaddyNotFound 验证 404 文案判定。
+func TestIsGoDaddyNotFound(t *testing.T) {
+	if isGoDaddyNotFound(nil) {
+		t.Fatal("nil 不应视为 not found")
+	}
+	if !isGoDaddyNotFound(errors.New("godaddy api error: status 404")) {
+		t.Fatal("status 404 应为 not found")
+	}
+	if isGoDaddyNotFound(errors.New("status 403")) {
+		t.Fatal("403 不应视为 not found")
 	}
 }

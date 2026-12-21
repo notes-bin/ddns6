@@ -1,6 +1,7 @@
 package alicloud
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -176,5 +177,28 @@ func TestMakeV3Request(t *testing.T) {
 	_, err := client.makeV3Request(t.Context(), map[string]string{"Action": "TestAction"})
 	if err != nil {
 		t.Errorf("makeV3Request failed: %v", err)
+	}
+}
+
+// TestIsAliyunDomainMissing 验证域名不在账户中的探测错误。
+func TestIsAliyunDomainMissing(t *testing.T) {
+	if isAliyunDomainMissing(nil) {
+		t.Fatal("nil 不应视为缺失")
+	}
+	if !isAliyunDomainMissing(errors.New("InvalidDomainName.NoExist")) {
+		t.Fatal("InvalidDomainName 应视为缺失")
+	}
+	if isAliyunDomainMissing(errors.New("Forbidden.RAM")) {
+		t.Fatal("鉴权错误不应视为缺失")
+	}
+}
+
+// TestTruncateString 验证日志截断。
+func TestTruncateString(t *testing.T) {
+	if got := truncateString("abcd", 10); got != "abcd" {
+		t.Fatalf("got %q", got)
+	}
+	if got := truncateString("abcdefghij", 4); got != "abcd..." {
+		t.Fatalf("got %q", got)
 	}
 }

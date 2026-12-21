@@ -141,3 +141,67 @@ func TestGetRecords_Pagination(t *testing.T) {
 		t.Fatalf("expected 2 records across pages, got %d", len(records))
 	}
 }
+
+// TestReplaceRecordValue 验证 RRset 改写保留兄弟值并避免重复。
+func TestReplaceRecordValue(t *testing.T) {
+	got := replaceRecordValue([]string{"2001:db8::1", "2001:db8::2"}, "2001:db8::1", "2001:db8::3")
+	if len(got) != 2 || got[0] != "2001:db8::3" || got[1] != "2001:db8::2" {
+		t.Fatalf("replace sibling: %v", got)
+	}
+	got = replaceRecordValue([]string{"2001:db8::1", "2001:db8::3"}, "2001:db8::1", "2001:db8::3")
+	if len(got) != 1 || got[0] != "2001:db8::3" {
+		t.Fatalf("skip duplicate new value: %v", got)
+	}
+	got = replaceRecordValue([]string{"2001:db8::2"}, "missing", "2001:db8::9")
+	if len(got) != 2 || got[1] != "2001:db8::9" {
+		t.Fatalf("append when old missing: %v", got)
+	}
+}
+
+// TestRemoveRecordValue 验证删除只去掉目标值。
+func TestRemoveRecordValue(t *testing.T) {
+	got := removeRecordValue([]string{"2001:db8::1", "2001:db8::2", "2001:db8::1"}, "2001:db8::1")
+	if len(got) != 1 || got[0] != "2001:db8::2" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	client := NewClient("k", "s", WithHTTPClient(hc))
+	if client.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}
+
+// TestGetRecordset 验证按 ID 读取 recordset 值列表。
+func TestGetRecordset(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/recordsets/set-1") {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"set-1","records":["2001:db8::1","2001:db8::2"]}`))
+	}))
+	defer ts.Close()
+
+	client := NewClient("test-key", "test-secret", WithBaseURL(ts.URL))
+	got, err := client.getRecordset(t.Context(), "zone123", "set-1")
+	if err != nil {
+		t.Fatalf("getRecordset: %v", err)
+	}
+	if len(got) != 2 || got[0] != "2001:db8::1" {
+		t.Fatalf("got %v", got)
+	}
+
+	tsErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"boom"}`))
+	}))
+	defer tsErr.Close()
+	client = NewClient("test-key", "test-secret", WithBaseURL(tsErr.URL))
+	if _, err := client.getRecordset(t.Context(), "zone123", "set-1"); err == nil {
+		t.Fatal("expected getRecordset error")
+	}
+}

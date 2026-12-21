@@ -244,3 +244,50 @@ func TestClient_APIError(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 }
+
+// TestParseRecordValue 验证按类型解析 Arvan value，含空值、非法 JSON 与未知类型。
+func TestParseRecordValue(t *testing.T) {
+	tests := []struct {
+		name       string
+		recordType string
+		raw        string
+		want       string
+		wantErr    bool
+	}{
+		{name: "empty", recordType: "AAAA", raw: "", want: ""},
+		{name: "null", recordType: "A", raw: "null", want: ""},
+		{name: "aaaa", recordType: "AAAA", raw: `[{"ip":"2001:db8::1"}]`, want: "2001:db8::1"},
+		{name: "cname host", recordType: "CNAME", raw: `{"host":"www.example.com."}`, want: "www.example.com"},
+		{name: "cname invalid", recordType: "CNAME", raw: `"oops"`, wantErr: true},
+		{name: "aname", recordType: "ANAME", raw: `{"location":"alias.example.com."}`, want: "alias.example.com"},
+		{name: "aname invalid", recordType: "aname", raw: `[]`, wantErr: true},
+		{name: "txt", recordType: "TXT", raw: `{"text":"v=spf1"}`, want: "v=spf1"},
+		{name: "txt invalid", recordType: "spf", raw: `"oops"`, wantErr: true},
+		{name: "srv", recordType: "SRV", raw: `{"target":"sip.example.com."}`, want: "sip.example.com"},
+		{name: "srv invalid", recordType: "SRV", raw: `1`, wantErr: true},
+		{name: "ptr", recordType: "PTR", raw: `{"domain":"host.example.com."}`, want: "host.example.com"},
+		{name: "ptr invalid", recordType: "PTR", raw: `{}`, want: ""},
+		{name: "caa", recordType: "CAA", raw: `{"tag":"issue","value":"letsencrypt.org"}`, want: "issue letsencrypt.org"},
+		{name: "caa invalid", recordType: "CAA", raw: `"oops"`, wantErr: true},
+		{name: "default ip", recordType: "UNKNOWN", raw: `{"ip":"2001:db8::9"}`, want: "2001:db8::9"},
+		{name: "default string", recordType: "UNKNOWN", raw: `"plain"`, want: "plain"},
+		{name: "unsupported", recordType: "UNKNOWN", raw: `{"nope":true}`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseRecordValue(tt.recordType, json.RawMessage(tt.raw))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

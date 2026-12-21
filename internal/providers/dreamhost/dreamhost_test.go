@@ -2,6 +2,8 @@ package dreamhost
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,5 +191,60 @@ func TestClient_RequestErrorRedactsKey(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "super-secret") {
 		t.Errorf("error leaks api key: %v", err)
+	}
+}
+
+// TestIsNotFound 验证 404 判定，含包装错误。
+func TestIsNotFound(t *testing.T) {
+	if isNotFound(nil) {
+		t.Fatal("nil 不应视为 not found")
+	}
+	if isNotFound(errors.New("boom")) {
+		t.Fatal("普通错误不应视为 not found")
+	}
+	err := statusError(http.StatusNotFound, []byte(`{"message":"missing"}`))
+	if !isNotFound(err) {
+		t.Fatal("404 应为 not found")
+	}
+	if !isNotFound(fmt.Errorf("wrap: %w", err)) {
+		t.Fatal("包装 404 应为 not found")
+	}
+	if isNotFound(statusError(http.StatusForbidden, []byte(`denied`))) {
+		t.Fatal("403 不应视为 not found")
+	}
+}
+
+// TestStatusErrError 验证 API 错误字符串。
+func TestStatusErrError(t *testing.T) {
+	got := statusError(http.StatusBadRequest, []byte(`{"code":"bad","message":"nope"}`)).Error()
+	if !strings.Contains(got, "400") || !strings.Contains(got, "nope") {
+		t.Fatalf("Error() = %q", got)
+	}
+	got = statusError(http.StatusBadGateway, []byte(`plain`)).Error()
+	if !strings.Contains(got, "502") || !strings.Contains(got, "plain") {
+		t.Fatalf("Error() = %q", got)
+	}
+}
+
+// TestRecordFields 验证 A/AAAA 使用 ip，其余使用 content。
+func TestRecordFields(t *testing.T) {
+	if got := recordFields("AAAA", "2001:db8::1"); got["ip"] != "2001:db8::1" {
+		t.Fatalf("AAAA fields = %v", got)
+	}
+	if got := recordFields("TXT", "hello"); got["content"] != "hello" {
+		t.Fatalf("TXT fields = %v", got)
+	}
+}
+
+// TestRecordFQDN 验证相对名还原为 FQDN。
+func TestRecordFQDN(t *testing.T) {
+	if got := recordFQDN("example.com", dnsRecord{Domain: "WWW.Example.COM."}); got != "www.example.com" {
+		t.Fatalf("domain field: %q", got)
+	}
+	if got := recordFQDN("example.com", dnsRecord{Name: "@"}); got != "example.com" {
+		t.Fatalf("apex: %q", got)
+	}
+	if got := recordFQDN("example.com", dnsRecord{Name: "www"}); got != "www.example.com" {
+		t.Fatalf("relative: %q", got)
 	}
 }

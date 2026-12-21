@@ -300,3 +300,85 @@ func TestIsNotFound(t *testing.T) {
 		})
 	}
 }
+
+// TestAzureRecordType 验证空类型从 Azure type 字段回填。
+func TestAzureRecordType(t *testing.T) {
+	if got := azureRecordType(recordSet{Type: "Microsoft.Network/dnszones/CNAME"}, ""); got != "CNAME" {
+		t.Errorf("got %q", got)
+	}
+	if got := azureRecordType(recordSet{Type: "TXT"}, "AAAA"); got != "AAAA" {
+		t.Errorf("want override, got %q", got)
+	}
+	if got := azureRecordType(recordSet{Type: "MX"}, ""); got != "MX" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// TestAppendAzureRecords 验证按类型展开记录集中的值。
+func TestAppendAzureRecords(t *testing.T) {
+	cname := "www.example.com"
+	soa := "ns1.example.com"
+	tests := []struct {
+		name string
+		typ  string
+		rs   recordSet
+		want []string
+	}{
+		{name: "AAAA", typ: "AAAA", rs: recordSet{Properties: recordSetProperties{TTL: 60, AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}}}}, want: []string{"2001:db8::1"}},
+		{name: "A", typ: "A", rs: recordSet{Properties: recordSetProperties{TTL: 60, ARecords: []aRecord{{IPv4Address: "192.0.2.1"}}}}, want: []string{"192.0.2.1"}},
+		{name: "CNAME", typ: "CNAME", rs: recordSet{Properties: recordSetProperties{TTL: 60, CNAMERecord: &struct {
+			CNAME string `json:"cname"`
+		}{CNAME: cname}}}, want: []string{cname}},
+		{name: "CNAME nil", typ: "CNAME", rs: recordSet{Properties: recordSetProperties{TTL: 60}}, want: nil},
+		{name: "MX", typ: "MX", rs: recordSet{Properties: recordSetProperties{TTL: 60, MXRecords: []struct {
+			Preference int    `json:"preference"`
+			Exchange   string `json:"exchange"`
+		}{{Preference: 10, Exchange: "mail.example.com"}}}}, want: []string{"10 mail.example.com"}},
+		{name: "NS", typ: "NS", rs: recordSet{Properties: recordSetProperties{TTL: 60, NSRecords: []struct {
+			NSDName string `json:"nsdname"`
+		}{{NSDName: "ns1.example.com"}}}}, want: []string{"ns1.example.com"}},
+		{name: "PTR", typ: "PTR", rs: recordSet{Properties: recordSetProperties{TTL: 60, PTRRecords: []struct {
+			PTRDName string `json:"ptrdname"`
+		}{{PTRDName: "host.example.com"}}}}, want: []string{"host.example.com"}},
+		{name: "SRV", typ: "SRV", rs: recordSet{Properties: recordSetProperties{TTL: 60, SRVRecords: []struct {
+			Priority int    `json:"priority"`
+			Weight   int    `json:"weight"`
+			Port     int    `json:"port"`
+			Target   string `json:"target"`
+		}{{Priority: 1, Weight: 2, Port: 443, Target: "sip.example.com"}}}}, want: []string{"1 2 443 sip.example.com"}},
+		{name: "TXT", typ: "TXT", rs: recordSet{Properties: recordSetProperties{TTL: 60, TXTRecords: []struct {
+			Value []string `json:"value"`
+		}{{Value: []string{"v=spf1", " -all"}}}}}, want: []string{"v=spf1 -all"}},
+		{name: "CAA", typ: "CAA", rs: recordSet{Properties: recordSetProperties{TTL: 60, CAARecords: []struct {
+			Flags int    `json:"flags"`
+			Tag   string `json:"tag"`
+			Value string `json:"value"`
+		}{{Flags: 0, Tag: "issue", Value: "letsencrypt.org"}}}}, want: []string{"0 issue letsencrypt.org"}},
+		{name: "SOA", typ: "SOA", rs: recordSet{Properties: recordSetProperties{TTL: 60, SOARecord: &struct {
+			Host string `json:"host"`
+		}{Host: soa}}}, want: []string{soa}},
+		{name: "SOA nil", typ: "SOA", rs: recordSet{Properties: recordSetProperties{TTL: 60}}, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := appendAzureRecords(nil, tt.rs, "www.example.com", "example.com", "www/AAAA", tt.typ)
+			if len(got) != len(tt.want) {
+				t.Fatalf("len=%d want %d (%v)", len(got), len(tt.want), got)
+			}
+			for i := range got {
+				if got[i].Value != tt.want[i] || got[i].Type != tt.typ {
+					t.Errorf("record[%d]=%+v want value %q type %s", i, got[i], tt.want[i], tt.typ)
+				}
+			}
+		})
+	}
+}
+
+// TestWithHTTPClient 验证自定义 HTTP 客户端生效。
+func TestWithHTTPClient(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient("sub", "tenant", "app", "secret", WithHTTPClient(hc))
+	if c.httpClient != hc {
+		t.Fatal("WithHTTPClient 未生效")
+	}
+}

@@ -191,3 +191,12 @@ func TestGetZoneID_AuthErrorNotMasked(t *testing.T) {
 		t.Fatalf("auth failure should abort after first probe, hits=%d", hits)
 	}
 }
+
+// TestClientOptions 验证 Cloudflare 可选配置写入客户端。
+func TestClientOptions(t *testing.T) {
+	hc := &http.Client{}
+	c := NewClient(WithAPIKey("key", "a@example.com"), WithAccountID("acc"), WithZoneID("zone"), WithHTTPClient(hc))
+	if c.apiKey != "key" || c.email != "a@example.com" || c.accountID != "acc" || c.zoneID != "zone" || c.httpClient != hc {
+		t.Fatalf("options not applied: %+v", c)
+	}
+}

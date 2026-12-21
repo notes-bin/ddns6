@@ -406,3 +406,11 @@ func TestClient_ZoneNotFound(t *testing.T) {
 		t.Fatal("expected zone not found error")
 	}
 }
+
+// TestAPIError_Error 验证错误字符串包含状态码。
+func TestAPIError_Error(t *testing.T) {
+	err := &apiError{Status: http.StatusUnauthorized, Body: "denied"}
+	if got := err.Error(); !strings.Contains(got, "401") || !strings.Contains(got, "denied") {
+		t.Fatalf("Error() = %q", got)
+	}
+}

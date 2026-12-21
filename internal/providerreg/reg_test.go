@@ -24,6 +24,13 @@ func TestAuthKey(t *testing.T) {
 	}
 }
 
+// TestCount 验证 Count 与 All 长度一致。
+func TestCount(t *testing.T) {
+	if Count() != len(All()) {
+		t.Fatalf("Count()=%d All()=%d", Count(), len(All()))
+	}
+}
+
 func TestCapabilityString(t *testing.T) {
 	if CapabilityUnknown.String() != "unknown" {
 		t.Fatalf("Unknown.String=%q", CapabilityUnknown.String())

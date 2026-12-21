@@ -30,3 +30,14 @@ func TestErrForLog(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// TestWrapRequestError 验证 nil 原样返回，非 nil 包装操作名。
+func TestWrapRequestError(t *testing.T) {
+	if WrapRequestError("get", nil) != nil {
+		t.Fatal("nil 应返回 nil")
+	}
+	err := WrapRequestError("list records", errors.New("timeout"))
+	if err == nil || !strings.Contains(err.Error(), "list records") {
+		t.Fatalf("got %v", err)
+	}
+}
