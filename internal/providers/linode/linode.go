@@ -149,37 +149,57 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, err
 	}
 
-	body, err := c.doRequest(ctx, http.MethodGet, fmt.Sprintf("/%d/records", domainID), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp listResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		var records []domainRecord
-		if err2 := json.Unmarshal(body, &records); err2 != nil {
-			return nil, fmt.Errorf("failed to decode linode records: %w", err)
+	const (
+		pageSize = 500
+		maxPages = 1000
+	)
+	records := make([]domainRecord, 0)
+	for page := 1; page <= maxPages; page++ {
+		body, err := c.doRequest(ctx, http.MethodGet, fmt.Sprintf("/%d/records?page=%d&page_size=%d", domainID, page, pageSize), nil)
+		if err != nil {
+			return nil, err
 		}
-		return c.filterRecords(records, zone, recordType), nil
-	}
 
-	records := make([]domainRecord, 0, len(resp.Data))
-	for _, raw := range resp.Data {
-		var r domainRecord
-		if err := json.Unmarshal(raw, &r); err != nil {
-			slog.Debug("skipping invalid linode record", "module", "linode", "err", err)
+		var resp struct {
+			Data    []json.RawMessage `json:"data"`
+			Page    int               `json:"page"`
+			Pages   int               `json:"pages"`
+			Results int               `json:"results"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			var pageRecords []domainRecord
+			if err2 := json.Unmarshal(body, &pageRecords); err2 != nil {
+				return nil, fmt.Errorf("failed to decode linode records: %w", err)
+			}
+			return c.filterRecords(pageRecords, zone, recordType), nil
+		}
+
+		for _, raw := range resp.Data {
+			var r domainRecord
+			if err := json.Unmarshal(raw, &r); err != nil {
+				slog.Debug("skipping invalid linode record", "module", "linode", "err", err)
+				continue
+			}
+			records = append(records, r)
+		}
+		if resp.Pages > 0 {
+			if page >= resp.Pages {
+				return c.filterRecords(records, zone, recordType), nil
+			}
 			continue
 		}
-		records = append(records, r)
+		if len(resp.Data) < pageSize {
+			return c.filterRecords(records, zone, recordType), nil
+		}
 	}
-	return c.filterRecords(records, zone, recordType), nil
+	return nil, fmt.Errorf("linode: pagination exceeded maxPages=%d for domain %d", maxPages, domainID)
 }
 
 // filterRecords 按类型过滤，并将相对主机名拼成含 zone 的完整 Name。
 func (c *Client) filterRecords(records []domainRecord, zone, recordType string) []ddns.RecordInfo {
 	result := make([]ddns.RecordInfo, 0, len(records))
 	for _, r := range records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		name := zone
