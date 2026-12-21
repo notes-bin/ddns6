@@ -260,6 +260,24 @@ func TestHTTPIPv6Fetcher_RejectULA(t *testing.T) {
 	}
 }
 
+// TestIPv6Addr_SkipsNonPublic 验证汇总点会丢弃非公网结果并继续等待其它 Fetcher。
+func TestIPv6Addr_SkipsNonPublic(t *testing.T) {
+	ula := &slowFetcher{ip: net.ParseIP("fd00::1"), delay: 0}
+	pub := &slowFetcher{ip: net.ParseIP("2001:db8::1"), delay: 20 * time.Millisecond}
+	ip, err := ipaddr.IPv6Addr(t.Context(), ula, pub)
+	if err != nil {
+		t.Fatalf("应拿到公网地址: %v", err)
+	}
+	if !ip.Equal(net.ParseIP("2001:db8::1")) {
+		t.Fatalf("得到 %s, want 2001:db8::1", ip)
+	}
+
+	_, err = ipaddr.IPv6Addr(t.Context(), ula)
+	if err == nil {
+		t.Fatal("全部非公网时应失败")
+	}
+}
+
 // TestHTTPIPv6Fetcher_RejectIPv4 验证 IPv4 地址被拒绝。
 func TestHTTPIPv6Fetcher_RejectIPv4(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

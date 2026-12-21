@@ -84,8 +84,13 @@ func IPv6Addr(ctx context.Context, fetchers ...IPv6Fetcher) (net.IP, error) {
 				errCh <- err
 				return
 			}
+			cloned := slices.Clone(ip)
+			if !IsPublicIPv6(cloned) {
+				errCh <- fmt.Errorf("fetcher returned non-public ipv6: %s", cloned)
+				return
+			}
 			// 拷贝后再发送，避免与 dial/缓冲底层切片别名
-			resultCh <- slices.Clone(ip)
+			resultCh <- cloned
 		}()
 	}
 
