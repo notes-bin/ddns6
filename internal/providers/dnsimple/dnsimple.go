@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -167,7 +168,7 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 // GetRecords 查询 DNS 记录。
 // fulldomain 已是配置根域，整段作为 zone，不经 SplitDomain 取末两段。
 // API 相对 name 与 zone 拼成 FQDN 返回。
-// 简单实现：只取第一页（per_page=100），不跟随 pagination。
+// 跟随 pagination.total_pages，触顶 maxPages 仍有剩余时返回错误。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	accountID, err := c.ensureAccountID(ctx)
 	if err != nil {
@@ -175,44 +176,61 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 
 	zone := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
-	q := url.Values{}
-	if recordType != "" {
-		q.Set("type", recordType)
-	}
-	q.Set("per_page", "100")
-
-	endpoint := fmt.Sprintf("%s/%s/zones/%s/records?%s", c.baseURL, url.PathEscape(accountID), url.PathEscape(zone), q.Encode())
-	slog.Debug("querying DNSimple DNS records", "module", "dnsimple", "zone", zone, "type", recordType)
-
-	respBody, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var apiResult struct {
-		Data []zoneRecord `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &apiResult); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(apiResult.Data))
-	for _, r := range apiResult.Data {
-		// 根域 name 为空字符串；非空则与 zone 拼 FQDN
-		recordName := zone
-		if r.Name != "" {
-			recordName = r.Name + "." + zone
+	const maxPages = 1000
+	result := make([]ddns.RecordInfo, 0)
+	for page := 1; page <= maxPages; page++ {
+		q := url.Values{}
+		if recordType != "" {
+			q.Set("type", recordType)
 		}
-		result = append(result, ddns.RecordInfo{
-			ID:    fmt.Sprintf("%d", r.ID),
-			Name:  recordName,
-			Zone:  zone,
-			Type:  r.Type,
-			Value: r.Content,
-			TTL:   r.TTL,
-		})
+		q.Set("per_page", "100")
+		q.Set("page", strconv.Itoa(page))
+
+		endpoint := fmt.Sprintf("%s/%s/zones/%s/records?%s", c.baseURL, url.PathEscape(accountID), url.PathEscape(zone), q.Encode())
+		slog.Debug("querying DNSimple DNS records", "module", "dnsimple", "zone", zone, "type", recordType, "page", page)
+
+		respBody, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		var apiResult struct {
+			Data       []zoneRecord `json:"data"`
+			Pagination struct {
+				CurrentPage int `json:"current_page"`
+				TotalPages  int `json:"total_pages"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(respBody, &apiResult); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
+
+		for _, r := range apiResult.Data {
+			recordName := zone
+			if r.Name != "" {
+				recordName = r.Name + "." + zone
+			}
+			result = append(result, ddns.RecordInfo{
+				ID:    fmt.Sprintf("%d", r.ID),
+				Name:  recordName,
+				Zone:  zone,
+				Type:  r.Type,
+				Value: r.Content,
+				TTL:   r.TTL,
+			})
+		}
+		totalPages := apiResult.Pagination.TotalPages
+		if totalPages <= 0 {
+			if len(apiResult.Data) < 100 {
+				return result, nil
+			}
+			continue
+		}
+		if page >= totalPages {
+			return result, nil
+		}
 	}
-	return result, nil
+	return nil, fmt.Errorf("dnsimple: pagination exceeded maxPages=%d for %s", maxPages, zone)
 }
 
 // ensureAccountID 返回已配置或经 whoami 解析的 Account ID（并发安全，失败可重试）。
