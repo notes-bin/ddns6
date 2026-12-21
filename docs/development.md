@@ -6,14 +6,14 @@
 
 | 依赖 | 版本 / 说明 |
 |------|-------------|
-| Go | **1.27.4+**（与 `go.mod`、CI 一致） |
+| Go | **1.27.5+**（与 `go.mod`、CI 一致） |
 | Git | 版本号注入（`git describe`） |
 | Docker（可选） | 镜像与 Compose |
 | Make | `Makefile` 常用目标 |
 | golangci-lint / govulncheck（可选） | 与 CI 对齐；`go.mod` 已声明相关 tool |
 
 ```bash
-go version   # 应显示 go1.27.4 或更高
+go version   # 应显示 go1.27.5 或更高
 ```
 
 ## 常用命令
