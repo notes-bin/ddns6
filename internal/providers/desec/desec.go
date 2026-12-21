@@ -7,7 +7,6 @@ package desec
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/internal/providerkit"
 	"github.com/notes-bin/ddns6/pkg/domainutil"
 )
 
@@ -140,8 +140,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 		newRecords = append(newRecords, v)
 	}
 	if !replaced {
-		// 找不到旧值时，用单条记录覆盖（与 DDNS 单 AAAA 场景一致）
-		newRecords = []string{record.Value}
+		return fmt.Errorf("desec modify: old value %q not found in rrset for %s %s", oldValue, sub, record.Type)
 	}
 
 	ttl := ddns.RecordTTL(record.TTL)
@@ -187,9 +186,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if err != nil {
 		return nil, err
 	}
-	recordType = cmp.Or(recordType, "AAAA")
-
-	body, err := c.doRequest(ctx, http.MethodGet, fmt.Sprintf("/domains/%s/rrsets/?type=%s", url.PathEscape(zone), url.QueryEscape(recordType)), nil)
+	sets, err := c.listRRSets(ctx, zone, recordType)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -197,13 +194,11 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, err
 	}
 
-	var sets []rrset
-	if err := json.Unmarshal(body, &sets); err != nil {
-		return nil, fmt.Errorf("failed to decode desec rrsets: %w", err)
-	}
-
 	result := make([]ddns.RecordInfo, 0, len(sets))
 	for _, rs := range sets {
+		if recordType != "" && !strings.EqualFold(rs.Type, recordType) {
+			continue
+		}
 		sub := rs.Subname
 		for _, v := range rs.Records {
 			name := zone
@@ -264,13 +259,9 @@ func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zon
 		return root, sub, nil
 	}
 
-	body, err := c.doRequest(ctx, http.MethodGet, "/domains/", nil)
+	domains, err := c.listDomains(ctx)
 	if err != nil {
 		return "", "", err
-	}
-	var domains []domainInfo
-	if err := json.Unmarshal(body, &domains); err != nil {
-		return "", "", fmt.Errorf("failed to decode desec domains: %w", err)
 	}
 	for _, d := range domains {
 		c.zoneCache.Store(strings.ToLower(d.Name), struct{}{})
@@ -319,8 +310,86 @@ func isNotFound(err error) bool {
 	return ok && he.status == http.StatusNotFound
 }
 
+// listDomains 分页列出账号下全部域名。deSEC 单页最多 500 条，必须带 cursor。
+func (c *Client) listDomains(ctx context.Context) ([]domainInfo, error) {
+	var all []domainInfo
+	err := c.forEachCursorPage(ctx, "/domains/", nil, func(body []byte) error {
+		var page []domainInfo
+		if err := json.Unmarshal(body, &page); err != nil {
+			return fmt.Errorf("failed to decode desec domains: %w", err)
+		}
+		all = append(all, page...)
+		return nil
+	})
+	return all, err
+}
+
+// listRRSets 分页列出 zone 下指定类型的全部 RRset。
+func (c *Client) listRRSets(ctx context.Context, zone, recordType string) ([]rrset, error) {
+	q := url.Values{}
+	if recordType != "" {
+		q.Set("type", recordType)
+	}
+	var all []rrset
+	path := fmt.Sprintf("/domains/%s/rrsets/", url.PathEscape(zone))
+	err := c.forEachCursorPage(ctx, path, q, func(body []byte) error {
+		var page []rrset
+		if err := json.Unmarshal(body, &page); err != nil {
+			return fmt.Errorf("failed to decode desec rrsets: %w", err)
+		}
+		all = append(all, page...)
+		return nil
+	})
+	return all, err
+}
+
+// forEachCursorPage 跟随 deSEC cursor 分页；始终发送 cursor（空值表示第一页）。
+func (c *Client) forEachCursorPage(ctx context.Context, path string, extra url.Values, handle func([]byte) error) error {
+	cursor := ""
+	seen := map[string]struct{}{}
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		q := extra.Clone()
+		if q == nil {
+			q = url.Values{}
+		}
+		q.Set("cursor", cursor)
+		body, hdr, err := c.doRequestMeta(ctx, http.MethodGet, path+"?"+q.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		if err := handle(body); err != nil {
+			return err
+		}
+		next := providerkit.LinkRel(hdr, "next")
+		if next == "" {
+			return nil
+		}
+		u, err := url.Parse(next)
+		if err != nil {
+			return fmt.Errorf("desec pagination next link: %w", err)
+		}
+		nextCursor := u.Query().Get("cursor")
+		if nextCursor == "" {
+			return fmt.Errorf("desec pagination next link missing cursor")
+		}
+		if _, ok := seen[nextCursor]; ok {
+			return fmt.Errorf("desec pagination cursor loop")
+		}
+		seen[nextCursor] = struct{}{}
+		cursor = nextCursor
+	}
+	return fmt.Errorf("desec: pagination exceeded maxPages=%d", maxPages)
+}
+
 // doRequest 执行 deSEC HTTP 请求。
 func (c *Client) doRequest(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	respBody, _, err := c.doRequestMeta(ctx, method, path, body)
+	return respBody, err
+}
+
+// doRequestMeta 执行 deSEC HTTP 请求并返回响应头（分页 Link）。
+func (c *Client) doRequestMeta(ctx context.Context, method, path string, body []byte) ([]byte, http.Header, error) {
 	var req *http.Request
 	var err error
 	if body != nil {
@@ -329,7 +398,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 		req, err = http.NewRequestWithContext(ctx, method, c.baseURL+path, nil)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Authorization", "Token "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -339,16 +408,16 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body []byte
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("desec api request failed: %w", err)
+		return nil, nil, fmt.Errorf("desec api request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := httputil.ReadBody(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read desec response: %w", err)
+		return nil, nil, fmt.Errorf("failed to read desec response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &httpStatusError{status: resp.StatusCode, body: string(respBody)}
+		return nil, nil, &httpStatusError{status: resp.StatusCode, body: string(respBody)}
 	}
-	return respBody, nil
+	return respBody, resp.Header, nil
 }

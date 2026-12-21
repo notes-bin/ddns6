@@ -152,6 +152,45 @@ func TestHTTPStatusError_Error(t *testing.T) {
 	}
 }
 
+// TestGetRecords_Pagination 验证 rrset 列表跟随 Link rel=next cursor。
+func TestGetRecords_Pagination(t *testing.T) {
+	var pages int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/domains/":
+			if !r.URL.Query().Has("cursor") {
+				t.Error("domains list must send cursor")
+			}
+			json.NewEncoder(w).Encode([]domainInfo{{Name: "example.com"}})
+		case strings.HasSuffix(r.URL.Path, "/rrsets/"):
+			if !r.URL.Query().Has("cursor") {
+				t.Error("rrsets list must send cursor")
+			}
+			pages++
+			if r.URL.Query().Get("cursor") == "" {
+				w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/domains/example.com/rrsets/?cursor=page2&type=AAAA>; rel="next"`, "http://"+r.Host))
+				json.NewEncoder(w).Encode([]rrset{{Subname: "www", Type: "AAAA", TTL: 300, Records: []string{"2001:db8::1"}}})
+				return
+			}
+			json.NewEncoder(w).Encode([]rrset{{Subname: "api", Type: "AAAA", TTL: 300, Records: []string{"2001:db8::2"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-token", WithBaseURL(server.URL+"/api/v1")).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if pages != 2 {
+		t.Fatalf("pages = %d, want 2", pages)
+	}
+	if len(records) != 2 {
+		t.Fatalf("records = %+v", records)
+	}
+}
+
 // TestIsNotFound 覆盖 404、非 404 与非 httpStatusError。
 func TestIsNotFound(t *testing.T) {
 	t.Parallel()
