@@ -27,6 +27,27 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 // defaultHandler 提供 Azure DNS 常见 API 的默认 mock 响应。
 func defaultHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case strings.Contains(r.URL.Path, "/recordsets") && r.Method == http.MethodGet:
+		json.NewEncoder(w).Encode(recordSetList{Value: []recordSet{
+			{
+				Name: "www",
+				Type: "Microsoft.Network/dnszones/AAAA",
+				Properties: recordSetProperties{
+					TTL:         600,
+					AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}},
+				},
+			},
+			{
+				Name: "alias",
+				Type: "Microsoft.Network/dnszones/CNAME",
+				Properties: recordSetProperties{
+					TTL: 300,
+					CNAMERecord: &struct {
+						CNAME string `json:"cname"`
+					}{CNAME: "www.example.com"},
+				},
+			},
+		}})
 	case strings.Contains(r.URL.Path, "dnsZones") && r.Method == http.MethodGet && !strings.Contains(r.URL.Path, "AAAA") && !strings.Contains(r.URL.Path, "/A"):
 		json.NewEncoder(w).Encode(zoneList{Value: []dnsZone{{
 			ID:   "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Network/dnsZones/example.com",
@@ -36,25 +57,19 @@ func defaultHandler(w http.ResponseWriter, r *http.Request) {
 		// 单条记录集 GET（.../AAAA/www）
 		json.NewEncoder(w).Encode(recordSet{
 			Name: "www",
-			Properties: struct {
-				TTL         int          `json:"ttl"`
-				AAAARecords []aaaaRecord `json:"aaaaRecords"`
-				ARecords    []struct {
-					IPv4Address string `json:"ipv4Address"`
-				} `json:"aRecords"`
-			}{TTL: 600, AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}}},
+			Properties: recordSetProperties{
+				TTL:         600,
+				AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}},
+			},
 		})
 	case strings.HasSuffix(strings.Split(r.URL.Path, "?")[0], "/AAAA") && r.Method == http.MethodGet:
 		// zone 级列表 GET（.../AAAA）
 		json.NewEncoder(w).Encode(recordSetList{Value: []recordSet{{
 			Name: "www",
-			Properties: struct {
-				TTL         int          `json:"ttl"`
-				AAAARecords []aaaaRecord `json:"aaaaRecords"`
-				ARecords    []struct {
-					IPv4Address string `json:"ipv4Address"`
-				} `json:"aRecords"`
-			}{TTL: 600, AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}}},
+			Properties: recordSetProperties{
+				TTL:         600,
+				AAAARecords: []aaaaRecord{{IPv6Address: "2001:db8::1"}},
+			},
 		}}})
 	case strings.Contains(r.URL.Path, "AAAA") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		w.WriteHeader(http.StatusOK)
@@ -80,6 +95,24 @@ func TestClient_GetRecords(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Value != "2001:db8::1" {
 		t.Fatalf("unexpected records: %+v", records)
+	}
+}
+
+// TestClient_GetRecords_AllTypes 验证空 type 走 /recordsets 并展开非 A/AAAA。
+func TestClient_GetRecords_AllTypes(t *testing.T) {
+	client := newTestClient(t, defaultHandler)
+	records, err := client.GetRecords(t.Context(), "www.example.com", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %+v", records)
+	}
+	if records[0].Type != "AAAA" || records[0].Value != "2001:db8::1" {
+		t.Errorf("unexpected AAAA: %+v", records[0])
+	}
+	if records[1].Type != "CNAME" || records[1].Value != "www.example.com" {
+		t.Errorf("unexpected CNAME: %+v", records[1])
 	}
 }
 
