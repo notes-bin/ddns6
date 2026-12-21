@@ -7,6 +7,7 @@ package dynv6
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -69,17 +70,71 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
+// jsonID 接受 JSON 数字或字符串 ID（官方 REST 返回 integer）。
+type jsonID string
+
+// UnmarshalJSON 兼容数字与字符串形式的 ID。
+func (id *jsonID) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || string(data) == "null" {
+		*id = ""
+		return nil
+	}
+	if data[0] == '"' {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		*id = jsonID(s)
+		return nil
+	}
+	*id = jsonID(data)
+	return nil
+}
+
+// String 返回 ID 的十进制/原文形式，供 URL 路径使用。
+func (id jsonID) String() string { return string(id) }
+
 // zone Dynv6 区域信息。
 type zone struct {
-	ID   string `json:"id"`
+	ID   jsonID `json:"id"`
 	Name string `json:"name"`
 	IPv4 string `json:"ipv4address"`
-	IPv6 string `json:"ipv6address"`
+	IPv6 string `json:"ipv6prefix"` // 官方字段；兼容旧字段 ipv6address
+}
+
+// UnmarshalJSON 解析 zone，并同时接受 ipv6prefix 与旧字段 ipv6address。
+func (z *zone) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID          jsonID `json:"id"`
+		Name        string `json:"name"`
+		IPv4        string `json:"ipv4address"`
+		IPv6Prefix  string `json:"ipv6prefix"`
+		IPv6Address string `json:"ipv6address"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	z.ID = raw.ID
+	z.Name = raw.Name
+	z.IPv4 = raw.IPv4
+	z.IPv6 = cmp.Or(raw.IPv6Prefix, raw.IPv6Address)
+	return nil
+}
+
+// MarshalJSON 按官方字段写出 zone（测试 mock 编码用）。
+func (z zone) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		ID   jsonID `json:"id"`
+		Name string `json:"name"`
+		IPv4 string `json:"ipv4address,omitempty"`
+		IPv6 string `json:"ipv6prefix,omitempty"`
+	}{z.ID, z.Name, z.IPv4, z.IPv6})
 }
 
 // dnsRecord Dynv6 DNS 记录。
 type dnsRecord struct {
-	ID   string `json:"id"`
+	ID   jsonID `json:"id"`
 	Type string `json:"type"`
 	Name string `json:"name"`
 	Data string `json:"data"`
@@ -239,7 +294,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, err
 	}
 	// zone 级 IPv6（apex AAAA）；ID 带前缀，供 Modify/Delete 识别
-	if zone.IPv6 != "" && (recordType == "" || recordType == "AAAA") {
+	if zone.IPv6 != "" && (recordType == "" || strings.EqualFold(recordType, "AAAA")) {
 		result = append(result, ddns.RecordInfo{
 			ID: zoneApexPrefix + zoneID, Name: zone.Name, Zone: zone.Name, Type: "AAAA", Value: zone.IPv6,
 		})
@@ -273,7 +328,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 
 	for _, r := range records {
-		if recordType != "" && r.Type != recordType {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		name := zone.Name
@@ -281,7 +336,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			name = r.Name + "." + zone.Name
 		}
 		result = append(result, ddns.RecordInfo{
-			ID:    r.ID,
+			ID:    r.ID.String(),
 			Name:  name,
 			Zone:  zone.Name,
 			Type:  r.Type,
@@ -334,7 +389,7 @@ func (c *Client) resolveZone(ctx context.Context, domain, zoneHint string) (stri
 
 	// 先精确匹配 root，再后缀回退
 	for _, z := range zones {
-		c.zoneCache.Store(z.Name, z.ID)
+		c.zoneCache.Store(z.Name, z.ID.String())
 	}
 	if v, ok := c.zoneCache.Load(root); ok {
 		if id, ok := v.(string); ok {
@@ -391,7 +446,7 @@ func (c *Client) getZone(ctx context.Context, zoneID string) (*zone, error) {
 
 // updateZoneIP 更新 zone 的 IPv6 地址（用于主域名）。
 func (c *Client) updateZoneIP(ctx context.Context, zoneID, ipv6 string) error {
-	payload := map[string]string{"ipv6address": ipv6}
+	payload := map[string]string{"ipv6prefix": ipv6}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err

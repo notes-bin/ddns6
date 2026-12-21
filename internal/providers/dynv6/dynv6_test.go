@@ -145,8 +145,8 @@ func TestClient_ModifyRecord_Apex(t *testing.T) {
 		if r.URL.Path == "/api/v2/zones/zone1" && r.Method == http.MethodPatch {
 			var body map[string]string
 			json.NewDecoder(r.Body).Decode(&body)
-			if body["ipv6address"] != "2001:db8::2" {
-				t.Errorf("expected ipv6address 2001:db8::2, got %q", body["ipv6address"])
+			if body["ipv6prefix"] != "2001:db8::2" {
+				t.Errorf("expected ipv6prefix 2001:db8::2, got %q", body["ipv6prefix"])
 			}
 			w.WriteHeader(http.StatusOK)
 			json.NewEncoder(w).Encode(zone{ID: "zone1", Name: "example.com", IPv6: "2001:db8::2"})
@@ -201,8 +201,8 @@ func TestClient_DeleteRecord_Apex(t *testing.T) {
 		if r.URL.Path == "/api/v2/zones/zone1" && r.Method == http.MethodPatch {
 			var body map[string]string
 			json.NewDecoder(r.Body).Decode(&body)
-			if body["ipv6address"] != "" {
-				t.Errorf("expected empty ipv6address, got %q", body["ipv6address"])
+			if body["ipv6prefix"] != "" {
+				t.Errorf("expected empty ipv6prefix, got %q", body["ipv6prefix"])
 			}
 			w.WriteHeader(http.StatusOK)
 			json.NewEncoder(w).Encode(zone{ID: "zone1", Name: "example.com"})
@@ -249,5 +249,31 @@ func TestClient_ApiError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "403") {
 		t.Errorf("expected status 403 in error, got: %v", err)
+	}
+}
+
+// TestClient_GetRecords_OfficialJSON 验证官方 integer ID 与 ipv6prefix 字段可解析。
+func TestClient_GetRecords_OfficialJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v2/zones" && r.Method == http.MethodGet:
+			w.Write([]byte(`[{"id":42,"name":"example.com","ipv6prefix":"2001:db8::9"}]`))
+		case r.URL.Path == "/api/v2/zones/42" && r.Method == http.MethodGet:
+			w.Write([]byte(`{"id":42,"name":"example.com","ipv6prefix":"2001:db8::9"}`))
+		case r.URL.Path == "/api/v2/zones/42/records" && r.Method == http.MethodGet:
+			w.Write([]byte(`[{"id":7,"zoneID":42,"name":"www","type":"AAAA","data":"2001:db8::1"}]`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL))
+	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected apex + www, got %d: %+v", len(records), records)
 	}
 }
