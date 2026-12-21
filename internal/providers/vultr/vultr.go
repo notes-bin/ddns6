@@ -161,31 +161,57 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
 
-	reqURL := fmt.Sprintf("%s/domains/%s/records", c.baseURL, url.PathEscape(domain))
 	slog.Debug("querying Vultr DNS records", "module", "vultr", "domain", domain, "type", recordType)
 
-	respBody, err := c.doRequest(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return nil, err
+	var all []domainRecord
+	cursor := ""
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		reqURL := fmt.Sprintf("%s/domains/%s/records?per_page=500", c.baseURL, url.PathEscape(domain))
+		if cursor != "" {
+			reqURL += "&cursor=" + url.QueryEscape(cursor)
+		}
+		respBody, err := c.doRequest(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		var apiResult struct {
+			Records []domainRecord `json:"records"`
+			Meta    struct {
+				Links struct {
+					Next string `json:"next"`
+				} `json:"links"`
+			} `json:"meta"`
+		}
+		if err := json.Unmarshal(respBody, &apiResult); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
+		all = append(all, apiResult.Records...)
+		if apiResult.Meta.Links.Next == "" {
+			break
+		}
+		cursor = apiResult.Meta.Links.Next
+		if page == maxPages {
+			return nil, fmt.Errorf("vultr: records pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
-	var apiResult struct {
-		Records []domainRecord `json:"records"`
-	}
-	if err := json.Unmarshal(respBody, &apiResult); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(apiResult.Records))
-	for _, r := range apiResult.Records {
-		if recordType != "" && r.Type != recordType {
+	result := make([]ddns.RecordInfo, 0, len(all))
+	for _, r := range all {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 
-		// 构建完整记录名（含根域名），确保后续 DeleteRecord 能正确提取根域名
+		// 若 API 已返回 FQDN 则不再拼接 zone，避免 foo.example.com.example.com
 		recordName := domain
-		if r.Name != "@" && r.Name != "" {
-			recordName = r.Name + "." + domain
+		name := strings.TrimSuffix(r.Name, ".")
+		switch {
+		case name == "" || name == "@" || strings.EqualFold(name, domain):
+			recordName = domain
+		case strings.HasSuffix(strings.ToLower(name), "."+domain):
+			recordName = name
+		default:
+			recordName = name + "." + domain
 		}
 		result = append(result, ddns.RecordInfo{
 			ID:    r.ID,
