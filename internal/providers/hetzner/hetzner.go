@@ -7,7 +7,6 @@ package hetzner
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +34,8 @@ type Client struct {
 	token      string
 	baseURL    string
 	httpClient *http.Client
-	zoneCache  sync.Map // zone 名称 -> zone ID
+	zoneCache  sync.Map   // zone 名称 -> zone ID
+	mu         sync.Mutex // 串行化 RRset 读改写
 }
 
 // Option 客户端配置选项。
@@ -124,6 +124,8 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 
 	path := fmt.Sprintf("/zones/%d/rrsets/%s/%s/actions/add_records", zoneID, url.PathEscape(rrName), url.PathEscape(record.Type))
 	slog.Debug("adding Hetzner DNS record", "module", "hetzner", "zone_id", zoneID, "name", rrName, "type", record.Type)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	_, err = c.doRequest(ctx, http.MethodPost, path, payload)
 	if err != nil {
 		return err
@@ -132,19 +134,29 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 修改 DNS 记录（使用 set_records 覆盖 rrset）。
+// ModifyRecord 修改 DNS 记录（读改写 set_records，保留兄弟值）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zoneID, rrName, err := c.resolveRRName(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
 	}
 
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	existing, err := c.getRRSet(ctx, zoneID, rrName, record.Type)
+	if err != nil {
+		return err
+	}
+	values := replaceHetzner(existing, record.ValueFromID(), record.Value)
+	recs := make([]map[string]string, 0, len(values))
+	for _, v := range values {
+		recs = append(recs, map[string]string{"value": v})
+	}
 	ttl := ddns.RecordTTL(record.TTL)
 	payload, err := json.Marshal(map[string]any{
-		"ttl": ttl,
-		"records": []map[string]string{
-			{"value": record.Value},
-		},
+		"ttl":     ttl,
+		"records": recs,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal payload: %w", err)
@@ -153,6 +165,47 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	path := fmt.Sprintf("/zones/%d/rrsets/%s/%s/actions/set_records", zoneID, url.PathEscape(rrName), url.PathEscape(record.Type))
 	_, err = c.doRequest(ctx, http.MethodPost, path, payload)
 	return err
+}
+
+// getRRSet 读取单个 rrset 的当前值；404 视为空集。
+func (c *Client) getRRSet(ctx context.Context, zoneID int64, rrName, recordType string) ([]string, error) {
+	path := fmt.Sprintf("/zones/%d/rrsets/%s/%s", zoneID, url.PathEscape(rrName), url.PathEscape(recordType))
+	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var resp rrsetResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("failed to decode hetzner rrset: %w", err)
+	}
+	out := make([]string, 0, len(resp.RRSet.Records))
+	for _, rec := range resp.RRSet.Records {
+		out = append(out, rec.Value)
+	}
+	return out, nil
+}
+
+func replaceHetzner(existing []string, oldValue, newValue string) []string {
+	out := make([]string, 0, len(existing)+1)
+	replaced := false
+	for _, v := range existing {
+		if !replaced && v == oldValue {
+			out = append(out, newValue)
+			replaced = true
+			continue
+		}
+		if v == newValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	if !replaced {
+		out = append(out, newValue)
+	}
+	return out
 }
 
 // DeleteRecord 删除 DNS 记录（移除指定值，若 rrset 为空则删除 rrset）。
@@ -174,6 +227,8 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	}
 
 	path := fmt.Sprintf("/zones/%d/rrsets/%s/%s/actions/remove_records", zoneID, url.PathEscape(rrName), url.PathEscape(record.Type))
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	_, err = c.doRequest(ctx, http.MethodPost, path, payload)
 	return err
 }
@@ -184,34 +239,71 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if err != nil {
 		return nil, err
 	}
-	recordType = cmp.Or(recordType, "AAAA")
-
-	path := fmt.Sprintf("/zones/%d/rrsets?type=%s", zoneID, url.QueryEscape(recordType))
-	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, nil
+	var rrsets []struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Type    string `json:"type"`
+		TTL     int    `json:"ttl"`
+		Records []struct {
+			Value string `json:"value"`
+		} `json:"records"`
+	}
+	const perPage = 50
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("/zones/%d/rrsets?page=%d&per_page=%d", zoneID, page, perPage)
+		if recordType != "" {
+			path += "&type=" + url.QueryEscape(recordType)
 		}
-		return nil, err
+		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			if isNotFound(err) {
+				return nil, err
+			}
+			return nil, err
+		}
+		var resp struct {
+			RRSets []struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Type    string `json:"type"`
+				TTL     int    `json:"ttl"`
+				Records []struct {
+					Value string `json:"value"`
+				} `json:"records"`
+			} `json:"rrsets"`
+			Meta struct {
+				Pagination struct {
+					Page         int `json:"page"`
+					LastPage     int `json:"last_page"`
+					NextPage     int `json:"next_page"`
+					TotalEntries int `json:"total_entries"`
+				} `json:"pagination"`
+			} `json:"meta"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			return nil, fmt.Errorf("failed to decode hetzner rrsets: %w", err)
+		}
+		rrsets = append(rrsets, resp.RRSets...)
+		if resp.Meta.Pagination.LastPage > 0 {
+			if page >= resp.Meta.Pagination.LastPage {
+				break
+			}
+			continue
+		}
+		if len(resp.RRSets) < perPage {
+			break
+		}
+		if page == maxPages {
+			return nil, fmt.Errorf("hetzner: rrset pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
-	var resp struct {
-		RRSets []struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Type    string `json:"type"`
-			TTL     int    `json:"ttl"`
-			Records []struct {
-				Value string `json:"value"`
-			} `json:"records"`
-		} `json:"rrsets"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode hetzner rrsets: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(resp.RRSets))
-	for _, set := range resp.RRSets {
+	result := make([]ddns.RecordInfo, 0, len(rrsets))
+	for _, set := range rrsets {
+		if recordType != "" && !strings.EqualFold(set.Type, recordType) {
+			continue
+		}
 		rrName := set.Name
 		for _, rec := range set.Records {
 			name := zoneName
@@ -287,9 +379,13 @@ func (c *Client) findZone(ctx context.Context, fulldomain, preferredRoot string)
 				return id, preferredRoot, nil
 			}
 		}
-		if id, name, err := c.lookupZone(ctx, preferredRoot); err == nil {
+		id, name, err := c.lookupZone(ctx, preferredRoot)
+		if err == nil {
 			c.zoneCache.Store(preferredRoot, id)
 			return id, name, nil
+		}
+		if !isZoneMissing(err) {
+			return 0, "", err
 		}
 	}
 
@@ -300,15 +396,30 @@ func (c *Client) findZone(ctx context.Context, fulldomain, preferredRoot string)
 				return id, root, nil
 			}
 		}
-		if id, name, err := c.lookupZone(ctx, root); err == nil {
+		id, name, err := c.lookupZone(ctx, root)
+		if err == nil {
 			c.zoneCache.Store(root, id)
 			if preferredRoot != "" {
 				c.zoneCache.Store(preferredRoot, id)
 			}
 			return id, name, nil
 		}
+		if !isZoneMissing(err) {
+			return 0, "", err
+		}
 	}
 	return 0, "", fmt.Errorf("hetzner zone not found for %s", fulldomain)
+}
+
+// isZoneMissing 判断 lookup 失败是否仅为「该候选不存在」。
+func isZoneMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isNotFound(err) {
+		return true
+	}
+	return err.Error() == "zone not found"
 }
 
 // lookupZone 按精确名称查询一次 zone。

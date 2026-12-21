@@ -79,6 +79,13 @@ func TestClient(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 					return
 				}
+				if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/rrsets/www/AAAA") {
+					json.NewEncoder(w).Encode(rrsetResponse{RRSet: rrset{
+						ID: "rs1", Name: "www", Type: "AAAA", TTL: 600,
+						Records: []rrRecord{{Value: "2001:db8::1"}},
+					}})
+					return
+				}
 				json.NewEncoder(w).Encode(zoneResponse{Zone: zone{ID: 99, Name: "example.com."}})
 			},
 			run: func(t *testing.T, c *Client) {
@@ -100,9 +107,12 @@ func TestClient(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected error, got nil")
 				}
-				// 区域探测遇到 403 时吞掉原始状态码，对外返回 not found。
-				if !strings.Contains(err.Error(), "not found") {
-					t.Errorf("expected zone not found error, got: %v", err)
+				// 区域探测遇到 403 必须向上返回，不得伪装成 zone not found。
+				if strings.Contains(strings.ToLower(err.Error()), "not found") {
+					t.Errorf("auth error must not be masked as not found: %v", err)
+				}
+				if !strings.Contains(err.Error(), "403") {
+					t.Errorf("expected 403 status in error, got: %v", err)
 				}
 			},
 		},
