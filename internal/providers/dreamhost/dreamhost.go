@@ -1,17 +1,16 @@
 // Package dreamhost 实现 DreamHost DNS 的 ddns.DNSProvider。
 //
-// 使用 https://api.dreamhost.com/，以 query 参数 key 认证；
-// 命令为 dns-list_records / dns-add_record / dns-remove_record（format=json）。
+// 使用 https://api.dreamhost.com/v1 ，以 Authorization: Bearer 认证。
+// 旧版 query key + cmd=dns-* 接口已下线，须使用面板签发的新 API Key（dns:read / dns:write）。
 //
 // 无记录 ID、无 TTL：以 (name, type, value) 唯一标识；
-// RecordInfo.ID 编码为 "name|value"。
-// ModifyRecord 先 add 新值再 remove 旧值，降低中断窗口丢记录风险；
-// 写路径串行化，避免并发 Modify 交错。
+// RecordInfo.ID 编码为 "name|value"。写操作返回 202 后轮询 /v1/tasks/{id}。
 //
 // 构造：NewClient(apiKey, opts…)。
 package dreamhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,9 +21,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 	"github.com/notes-bin/ddns6/internal/httputil"
+	"github.com/notes-bin/ddns6/pkg/domainutil"
 )
 
 // 编译期断言：Client 实现 ddns.DNSProvider。
@@ -32,6 +33,7 @@ var _ ddns.DNSProvider = (*Client)(nil)
 
 const (
 	defaultBaseURL = "https://api.dreamhost.com"
+	taskPollEvery  = 200 * time.Millisecond
 )
 
 // Client DreamHost DNS API 客户端。
@@ -39,7 +41,7 @@ type Client struct {
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
-	mu         sync.Mutex // 串行化写路径，避免并发 add/remove 交错
+	mu         sync.Mutex // 串行化写路径，避免并发 PUT/DELETE 交错
 }
 
 // Option 客户端配置选项。
@@ -51,7 +53,7 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c := &Client{
 		apiKey:     apiKey,
 		baseURL:    defaultBaseURL,
-		httpClient: httputil.NewHTTPClient(10 * time.Second),
+		httpClient: httputil.NewHTTPClient(30 * time.Second),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -73,20 +75,30 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
-// dnsRecord 表示 dns-list_records 返回的单条记录。
+// dnsRecord 为 GET /v1/dns/{domain} 返回的单条记录。
 type dnsRecord struct {
-	Record   string `json:"record"`
-	Zone     string `json:"zone"`
-	Type     string `json:"type"`
-	Value    string `json:"value"`
-	Editable string `json:"editable"`
+	Name        string `json:"name"`
+	Domain      string `json:"domain"`
+	Type        string `json:"type"`
+	Value       string `json:"value"`
+	IsProtected bool   `json:"isProtected"`
 }
 
-// envelope 为 DreamHost 通用响应包：成功时 data 为结果，失败时 data 为错误信息字符串。
-type envelope struct {
-	Result string          `json:"result"`
-	Data   json.RawMessage `json:"data"`
-	Reason string          `json:"reason"`
+// recordList 为列表响应。
+type recordList struct {
+	Data []dnsRecord `json:"data"`
+}
+
+// task 为异步写操作状态。
+type task struct {
+	TaskID json.RawMessage `json:"taskId"`
+	Status string          `json:"status"`
+}
+
+// apiError 为 v1 错误体。
+type apiError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // recordID 将记录名与旧值编码为复合 ID（供 ValueFromID 取回旧值）。
@@ -94,34 +106,32 @@ func recordID(name, value string) string {
 	return name + "|" + value
 }
 
-// AddRecord 添加 DNS 记录（dns-add_record）。DreamHost 不支持自定义 TTL。
+// AddRecord 添加 DNS 记录（POST /v1/dns/{domain}）。DreamHost 不支持自定义 TTL。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.addRecordLocked(ctx, record)
 }
 
-// addRecordLocked 在已持有 mu 时执行 dns-add_record。
+// addRecordLocked 在已持有 mu 时创建记录。
 func (c *Client) addRecordLocked(ctx context.Context, record ddns.RecordInfo) error {
-	name := normalizeName(record.Name)
-	slog.Debug("adding DreamHost DNS record", "module", "dreamhost", "name", name, "type", record.Type)
-
-	_, err := c.call(ctx, "dns-add_record", url.Values{
-		"record": {name},
-		"type":   {record.Type},
-		"value":  {record.Value},
-	})
-	if err != nil {
+	zone, rel := splitName(record.Name, record.Zone)
+	slog.Debug("adding DreamHost DNS record", "module", "dreamhost", "name", record.Name, "type", record.Type)
+	payload := map[string]any{
+		"records": []map[string]any{{
+			"name":   rel,
+			"type":   record.Type,
+			"fields": recordFields(record.Type, record.Value),
+		}},
+	}
+	if err := c.write(ctx, http.MethodPost, zone, payload); err != nil {
 		return err
 	}
-	slog.Info("DreamHost DNS record added successfully", "module", "dreamhost", "name", name, "type", record.Type, "ipv6", record.Value)
+	slog.Info("DreamHost DNS record added successfully", "module", "dreamhost", "name", record.Name, "type", record.Type, "ipv6", record.Value)
 	return nil
 }
 
-// ModifyRecord 修改 DNS 记录：先 add 新值，再 remove 旧值（旧值取自 ID）。
-//
-// 先增后删可避免 add 失败时丢失原记录；新旧值相同则无需处理。
-// 删旧失败时会尝试回滚新建值；回滚仍失败则新旧可能并存。
+// ModifyRecord 用 PUT 更新记录值（旧值取自 ID）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if !strings.Contains(record.ID, "|") {
 		return fmt.Errorf("dreamhost: record id must carry the old value (name|value) to modify a record")
@@ -134,77 +144,78 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if err := c.addRecordLocked(ctx, record); err != nil {
+	zone, rel := splitName(record.Name, record.Zone)
+	payload := map[string]any{
+		"currentRecord": map[string]string{
+			"name": rel, "type": record.Type, "value": oldValue,
+		},
+		"newRecord": map[string]any{
+			"name": rel, "type": record.Type, "fields": recordFields(record.Type, record.Value),
+		},
+	}
+	if err := c.write(ctx, http.MethodPut, zone, payload); err != nil {
 		return err
 	}
-	if err := c.deleteRecordLocked(ctx, ddns.RecordInfo{
-		ID: record.ID, Name: record.Name, Zone: record.Zone, Type: record.Type, Value: oldValue,
-	}); err != nil {
-		// 删旧失败：回滚刚添加的新值，避免双记录残留
-		if rbErr := c.deleteRecordLocked(ctx, ddns.RecordInfo{
-			Name: record.Name, Zone: record.Zone, Type: record.Type, Value: record.Value,
-		}); rbErr != nil {
-			return fmt.Errorf("dreamhost: new aaaa %s added but failed to remove old %s (both may exist): %w",
-				record.Value, oldValue, errors.Join(err, rbErr))
-		}
-		return fmt.Errorf("dreamhost: failed to remove old %s after adding %s: %w", oldValue, record.Value, err)
-	}
+	slog.Info("DreamHost DNS record modified successfully", "module", "dreamhost", "name", record.Name, "type", record.Type, "ipv6", record.Value)
 	return nil
 }
 
-// DeleteRecord 删除 DNS 记录（dns-remove_record）；值取自 ID，缺省回退到 Value。
+// DeleteRecord 删除 DNS 记录；值取自 ID，缺省回退到 Value。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.deleteRecordLocked(ctx, record)
 }
 
-// deleteRecordLocked 在已持有 mu 时执行 dns-remove_record。
+// deleteRecordLocked 在已持有 mu 时删除记录；记录已不存在视为成功。
 func (c *Client) deleteRecordLocked(ctx context.Context, record ddns.RecordInfo) error {
-	name := normalizeName(record.Name)
+	zone, rel := splitName(record.Name, record.Zone)
 	value := record.ValueFromID()
-	slog.Debug("deleting DreamHost DNS record", "module", "dreamhost", "name", name, "type", record.Type)
-
-	_, err := c.call(ctx, "dns-remove_record", url.Values{
-		"record": {name},
-		"type":   {record.Type},
-		"value":  {value},
-	})
+	slog.Debug("deleting DreamHost DNS record", "module", "dreamhost", "name", record.Name, "type", record.Type)
+	payload := map[string]any{
+		"record": map[string]string{
+			"name": rel, "type": record.Type, "value": value,
+		},
+	}
+	err := c.write(ctx, http.MethodDelete, zone, payload)
+	if err != nil && isNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	slog.Info("DreamHost DNS record deleted successfully", "module", "dreamhost", "name", name, "type", record.Type)
+	slog.Info("DreamHost DNS record deleted successfully", "module", "dreamhost", "name", record.Name, "type", record.Type)
 	return nil
 }
 
-// GetRecords 查询 DNS 记录（dns-list_records 列出账号下全部记录，再按 zone 与类型过滤）。
+// GetRecords 查询指定 zone 下的 DNS 记录；空 recordType 返回全部类型。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zone := normalizeName(fulldomain)
 	slog.Debug("querying DreamHost DNS records", "module", "dreamhost", "zone", zone, "type", recordType)
 
-	data, err := c.call(ctx, "dns-list_records", nil)
+	path := "/v1/dns/" + url.PathEscape(zone)
+	if recordType != "" {
+		path += "?type=" + url.QueryEscape(strings.ToUpper(recordType))
+	}
+	body, err := c.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	var records []dnsRecord
-	if err := json.Unmarshal(data, &records); err != nil {
+	var listed recordList
+	if err := json.Unmarshal(body, &listed); err != nil {
 		return nil, fmt.Errorf("failed to decode records: %w", err)
 	}
 
-	result := make([]ddns.RecordInfo, 0, len(records))
-	for _, r := range records {
-		if normalizeName(r.Zone) != zone {
-			continue
-		}
+	result := make([]ddns.RecordInfo, 0, len(listed.Data))
+	for _, r := range listed.Data {
 		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
-		// 跳过不可编辑记录，避免后续 Modify/Delete 必然失败
-		if r.Editable != "" && r.Editable != "1" {
+		if r.IsProtected {
 			continue
 		}
-		name := normalizeName(r.Record)
+		name := recordFQDN(zone, r)
 		result = append(result, ddns.RecordInfo{
 			ID:    recordID(name, r.Value),
 			Name:  name,
@@ -216,51 +227,159 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	return result, nil
 }
 
-// normalizeName 将域名规范为小写、无尾点形式。
-func normalizeName(s string) string {
-	return strings.ToLower(strings.TrimSuffix(s, "."))
+// write 发送写请求并等待异步任务完成。
+func (c *Client) write(ctx context.Context, method, zone string, payload any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal dreamhost request: %w", err)
+	}
+	respBody, status, err := c.doStatus(ctx, method, "/v1/dns/"+url.PathEscape(zone), body, true)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusAccepted && (status < 200 || status >= 300) {
+		return fmt.Errorf("dreamhost api error: status %d, body: %s", status, httputil.TruncateForLog(string(respBody)))
+	}
+	var t task
+	if err := json.Unmarshal(respBody, &t); err != nil {
+		return fmt.Errorf("failed to decode dreamhost task: %w", err)
+	}
+	taskID := strings.Trim(string(t.TaskID), `"`)
+	if taskID == "" || taskID == "null" {
+		return fmt.Errorf("dreamhost api error: write accepted without taskId")
+	}
+	return c.waitTask(ctx, taskID)
 }
 
-// call 执行一次 API 命令（GET + key/cmd/format 查询参数），校验 result=success 并返回 data 原文。
-func (c *Client) call(ctx context.Context, cmd string, params url.Values) (json.RawMessage, error) {
-	q := params.Clone()
-	if q == nil {
-		q = make(url.Values)
+// waitTask 轮询任务直到成功或失败。
+func (c *Client) waitTask(ctx context.Context, taskID string) error {
+	ticker := time.NewTicker(taskPollEvery)
+	defer ticker.Stop()
+	for {
+		body, err := c.do(ctx, http.MethodGet, "/v1/tasks/"+url.PathEscape(taskID), nil)
+		if err != nil {
+			return err
+		}
+		var t task
+		if err := json.Unmarshal(body, &t); err != nil {
+			return fmt.Errorf("failed to decode dreamhost task: %w", err)
+		}
+		switch strings.ToLower(t.Status) {
+		case "success":
+			return nil
+		case "failure", "died", "killed", "canceled":
+			return fmt.Errorf("dreamhost task %s %s", taskID, t.Status)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
 	}
-	q.Set("key", c.apiKey)
-	q.Set("cmd", cmd)
-	q.Set("format", "json")
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/?"+q.Encode(), nil)
+// do 发送请求并要求 2xx。
+func (c *Client) do(ctx context.Context, method, path string, payload []byte) ([]byte, error) {
+	body, status, err := c.doStatus(ctx, method, path, payload, false)
 	if err != nil {
-		return nil, httputil.WrapRequestError("failed to create request", err)
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, statusError(status, body)
+	}
+	return body, nil
+}
+
+// doStatus 发送带 Bearer 的请求，返回响应体与状态码。
+func (c *Client) doStatus(ctx context.Context, method, path string, payload []byte, idempotent bool) ([]byte, int, error) {
+	var rdr *bytes.Reader
+	if payload != nil {
+		rdr = bytes.NewReader(payload)
+	} else {
+		rdr = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rdr)
+	if err != nil {
+		return nil, 0, httputil.WrapRequestError("failed to create request", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if idempotent {
+		req.Header.Set("Idempotency-Key", uuid.New().String())
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// 错误中的 URL 含 key 参数，经 WrapRequestError 脱敏
-		return nil, httputil.WrapRequestError("dreamhost api request failed", err)
+		return nil, 0, httputil.WrapRequestError("dreamhost api request failed", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := httputil.ReadBody(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, 0, fmt.Errorf("failed to read response: %w", err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("dreamhost api error: status %d, body: %s", resp.StatusCode, httputil.TruncateForLog(string(body)))
-	}
+	return body, resp.StatusCode, nil
+}
 
-	var env envelope
-	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+type statusErr struct {
+	status int
+	body   string
+}
+
+func (e *statusErr) Error() string {
+	var api apiError
+	if json.Unmarshal([]byte(e.body), &api) == nil && (api.Message != "" || api.Code != "") {
+		return fmt.Sprintf("dreamhost api error: status %d: %s %s", e.status, api.Code, httputil.TruncateForLog(api.Message))
 	}
-	if env.Result != "success" {
-		msg := strings.Trim(string(env.Data), `"`)
-		if msg == "" || msg == "null" {
-			msg = env.Reason
-		}
-		return nil, fmt.Errorf("dreamhost api error: %s: %s", cmd, httputil.TruncateForLog(msg))
+	return fmt.Sprintf("dreamhost api error: status %d, body: %s", e.status, httputil.TruncateForLog(e.body))
+}
+
+func statusError(status int, body []byte) error {
+	return &statusErr{status: status, body: string(body)}
+}
+
+func isNotFound(err error) bool {
+	se, ok := errors.AsType[*statusErr](err)
+	return ok && se.status == http.StatusNotFound
+}
+
+// recordFields 按类型构造 v1 fields；A/AAAA 使用 ip，其余用 content。
+func recordFields(recordType, value string) map[string]string {
+	switch strings.ToUpper(recordType) {
+	case "A", "AAAA":
+		return map[string]string{"ip": value}
+	default:
+		return map[string]string{"content": value}
 	}
-	return env.Data, nil
+}
+
+// splitName 返回 zone 与相对记录名（apex 为 @）。
+func splitName(name, zoneHint string) (zone, rel string) {
+	zone, sub := domainutil.SplitDomain(name, zoneHint)
+	if zone == "" {
+		zone = normalizeName(name)
+	}
+	if sub == "" {
+		sub = "@"
+	}
+	return zone, sub
+}
+
+// recordFQDN 将相对名还原为 FQDN。
+func recordFQDN(zone string, r dnsRecord) string {
+	if r.Domain != "" {
+		return normalizeName(r.Domain)
+	}
+	if r.Name == "" || r.Name == "@" {
+		return zone
+	}
+	return normalizeName(r.Name + "." + zone)
+}
+
+// normalizeName 将域名规范为小写、无尾点形式。
+func normalizeName(s string) string {
+	return strings.ToLower(strings.TrimSuffix(s, "."))
 }

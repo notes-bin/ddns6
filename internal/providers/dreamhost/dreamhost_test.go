@@ -1,30 +1,51 @@
 package dreamhost
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 )
 
-// TestClient_GetRecords 验证 list 命令参数、zone/类型过滤及 ID 编码。
-func TestClient_GetRecords(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("key") != "test-key" || q.Get("cmd") != "dns-list_records" || q.Get("format") != "json" {
-			t.Errorf("unexpected query: %v", q)
+// dreamhostMux 模拟 v1 DNS 与任务接口。
+func dreamhostMux(t *testing.T, onWrite func(w http.ResponseWriter, r *http.Request, body []byte)) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
+			t.Errorf("Authorization = %q", got)
 		}
-		_, _ = io.WriteString(w, `{"result":"success","data":[
-			{"account_id":"1","zone":"example.com","record":"www.example.com","type":"AAAA","value":"2001:db8::1","editable":"1"},
-			{"account_id":"1","zone":"example.com","record":"example.com","type":"AAAA","value":"2001:db8::2","editable":"1"},
-			{"account_id":"1","zone":"example.com","record":"www.example.com","type":"A","value":"192.0.2.1","editable":"1"},
-			{"account_id":"1","zone":"other.org","record":"www.other.org","type":"AAAA","value":"2001:db8::9","editable":"1"}
-		]}`)
-	}))
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/tasks/"):
+			_, _ = io.WriteString(w, `{"taskId":"1","status":"success","createdAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:00:01Z"}`)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/dns/"):
+			_, _ = io.WriteString(w, `{"data":[
+				{"name":"www","domain":"www.example.com","type":"AAAA","value":"2001:db8::1","isProtected":false},
+				{"name":"@","domain":"example.com","type":"AAAA","value":"2001:db8::2","isProtected":false},
+				{"name":"www","domain":"www.example.com","type":"A","value":"192.0.2.1","isProtected":false},
+				{"name":"locked","domain":"locked.example.com","type":"AAAA","value":"2001:db8::9","isProtected":true}
+			]}`)
+		case r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete:
+			body, _ := io.ReadAll(r.Body)
+			if onWrite != nil {
+				onWrite(w, r, body)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"taskId":"1","status":"scheduled","createdAt":"2026-01-01T00:00:00Z","completedAt":null}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}
+}
+
+// TestClient_GetRecords 验证 v1 列表、类型过滤、受保护记录跳过及 ID 编码。
+func TestClient_GetRecords(t *testing.T) {
+	server := httptest.NewServer(dreamhostMux(t, nil))
 	defer server.Close()
 
 	client := NewClient("test-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
@@ -43,48 +64,68 @@ func TestClient_GetRecords(t *testing.T) {
 	}
 }
 
-// TestClient_AddRecord 验证 add 命令携带 AAAA 类型与值。
+// TestClient_GetRecords_AllTypes 验证空 type 返回全部非保护记录。
+func TestClient_GetRecords_AllTypes(t *testing.T) {
+	server := httptest.NewServer(dreamhostMux(t, nil))
+	defer server.Close()
+	client := NewClient("test-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
+	records, err := client.GetRecords(t.Context(), "example.com", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("expected 3 records, got %d: %+v", len(records), records)
+	}
+}
+
+// TestClient_AddRecord 验证 POST 请求体使用相对名与 AAAA fields.ip。
 func TestClient_AddRecord(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("cmd") != "dns-add_record" || q.Get("record") != "www.example.com" ||
-			q.Get("type") != "AAAA" || q.Get("value") != "2001:db8::1" || q.Get("key") != "test-key" {
-			t.Errorf("unexpected query: %v", q)
+	var got map[string]any
+	server := httptest.NewServer(dreamhostMux(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/dns/example.com" {
+			t.Errorf("unexpected write: %s %s", r.Method, r.URL.Path)
 		}
-		_, _ = io.WriteString(w, `{"result":"success","data":"record_added"}`)
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Errorf("body: %v", err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"taskId":"1","status":"scheduled"}`)
 	}))
 	defer server.Close()
 
-	client := NewClient("test-key", WithBaseURL(server.URL))
+	client := NewClient("test-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
 	err := client.AddRecord(t.Context(), ddns.RecordInfo{Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	recs, _ := got["records"].([]any)
+	if len(recs) != 1 {
+		t.Fatalf("records = %#v", got["records"])
+	}
 }
 
-// TestClient_ModifyRecord 验证 Modify 先 add 新值再 remove 旧值（旧值取自 ID）。
+// TestClient_ModifyRecord 验证 PUT currentRecord/newRecord。
 func TestClient_ModifyRecord(t *testing.T) {
-	var mu sync.Mutex
-	var calls []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		mu.Lock()
-		calls = append(calls, q.Get("cmd")+" "+q.Get("value"))
-		mu.Unlock()
-		_, _ = io.WriteString(w, `{"result":"success","data":"ok"}`)
+	var method, path string
+	server := httptest.NewServer(dreamhostMux(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		method, path = r.Method, r.URL.Path
+		if !strings.Contains(string(body), `"value":"2001:db8::1"`) || !strings.Contains(string(body), `"ip":"2001:db8::2"`) {
+			t.Errorf("unexpected body: %s", body)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"taskId":"1","status":"scheduled"}`)
 	}))
 	defer server.Close()
 
-	client := NewClient("test-key", WithBaseURL(server.URL))
+	client := NewClient("test-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
 	err := client.ModifyRecord(t.Context(), ddns.RecordInfo{
 		ID: "www.example.com|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := []string{"dns-add_record 2001:db8::2", "dns-remove_record 2001:db8::1"}
-	if strings.Join(calls, ",") != strings.Join(want, ",") {
-		t.Errorf("unexpected calls: %v, want %v", calls, want)
+	if method != http.MethodPut || path != "/v1/dns/example.com" {
+		t.Errorf("got %s %s", method, path)
 	}
 }
 
@@ -97,98 +138,49 @@ func TestClient_ModifyRecord_NoOldValue(t *testing.T) {
 	}
 }
 
-// TestClient_ModifyRecord_RemoveFails 验证删旧失败时回滚新建记录。
-func TestClient_ModifyRecord_RemoveFails(t *testing.T) {
-	var removed []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		cmd, value := q.Get("cmd"), q.Get("value")
-		switch {
-		case cmd == "dns-add_record":
-			_, _ = io.WriteString(w, `{"result":"success","data":"record_added"}`)
-		case cmd == "dns-remove_record" && value == "2001:db8::1":
-			_, _ = io.WriteString(w, `{"result":"error","data":"record_remove_failed"}`)
-		case cmd == "dns-remove_record" && value == "2001:db8::2":
-			removed = append(removed, value)
-			_, _ = io.WriteString(w, `{"result":"success","data":"record_removed"}`)
-		default:
-			_, _ = io.WriteString(w, `{"result":"error","data":"unexpected"}`)
-		}
-	}))
-	defer server.Close()
-
-	client := NewClient("test-key", WithBaseURL(server.URL))
-	err := client.ModifyRecord(t.Context(), ddns.RecordInfo{
-		ID: "www.example.com|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2",
-	})
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if len(removed) != 1 || removed[0] != "2001:db8::2" {
-		t.Fatalf("expected rollback delete of new value 2001:db8::2, got %v", removed)
-	}
-}
-
-// TestClient_GetRecords_SkipsNonEditable 验证不可编辑记录被过滤。
-func TestClient_GetRecords_SkipsNonEditable(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"result":"success","data":[
-			{"zone":"example.com","record":"www.example.com","type":"AAAA","value":"2001:db8::1","editable":"1"},
-			{"zone":"example.com","record":"locked.example.com","type":"AAAA","value":"2001:db8::9","editable":"0"}
-		]}`)
-	}))
-	defer server.Close()
-
-	client := NewClient("test-key", WithBaseURL(server.URL))
-	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(records) != 1 || records[0].Name != "www.example.com" {
-		t.Fatalf("expected only editable record, got %+v", records)
-	}
-}
-
-// TestClient_DeleteRecord 验证 remove 命令使用 ID 中的值。
+// TestClient_DeleteRecord 验证 DELETE 请求体。
 func TestClient_DeleteRecord(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("cmd") != "dns-remove_record" || q.Get("record") != "www.example.com" ||
-			q.Get("type") != "AAAA" || q.Get("value") != "2001:db8::1" {
-			t.Errorf("unexpected query: %v", q)
+	server := httptest.NewServer(dreamhostMux(t, func(w http.ResponseWriter, r *http.Request, body []byte) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("method = %s", r.Method)
 		}
-		_, _ = io.WriteString(w, `{"result":"success","data":"record_removed"}`)
+		if !strings.Contains(string(body), `"value":"2001:db8::1"`) {
+			t.Errorf("body = %s", body)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"taskId":"1","status":"scheduled"}`)
 	}))
 	defer server.Close()
 
-	client := NewClient("test-key", WithBaseURL(server.URL))
+	client := NewClient("test-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
 	err := client.DeleteRecord(t.Context(), ddns.RecordInfo{
-		ID: "www.example.com|2001:db8::1", Name: "www.example.com", Type: "AAAA",
+		ID: "www.example.com|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-// TestClient_APIError 验证 result=error 时返回错误并带上 data 信息。
+// TestClient_APIError 验证 401 错误透传。
 func TestClient_APIError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"result":"error","data":"invalid_key"}`)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"code":"unauthorized","message":"Authentication is required."}`)
 	}))
 	defer server.Close()
 
-	client := NewClient("bad-key", WithBaseURL(server.URL))
+	client := NewClient("bad-key", WithBaseURL(server.URL), WithHTTPClient(server.Client()))
 	_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
-	if err == nil || !strings.Contains(err.Error(), "invalid_key") {
-		t.Fatalf("expected invalid_key error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("expected unauthorized error, got %v", err)
 	}
 }
 
-// TestClient_RequestErrorRedactsKey 验证网络错误中不泄露 key 参数。
+// TestClient_RequestErrorRedactsKey 验证网络错误中不泄露 API key。
 func TestClient_RequestErrorRedactsKey(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	baseURL := server.URL
-	server.Close() // 关闭后请求必然失败
+	server.Close()
 
 	client := NewClient("super-secret", WithBaseURL(baseURL))
 	_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
