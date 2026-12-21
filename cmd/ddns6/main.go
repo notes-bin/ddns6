@@ -10,7 +10,7 @@
 //
 //  1. cli.Execute：signal.NotifyContext 绑定根 context，cobra 子命令经 ExecuteContext 下传；
 //     一次性命令（check / list / records / clean）收到信号后取消进行中的 API 请求。
-//  2. ddns.RunService：再次 NotifyContext，主循环 select 到 ctx.Done() 后进入收束：
+//  2. ddns.RunServiceContext：继承命令 context，并再次 NotifyContext；主循环 select 到 ctx.Done() 后进入收束：
 //     - 停止接收新的 Netlink / 轮询触发；
 //     - 等待进行中的 sync（最多 5 秒），超时仅打 Warn 后继续退出；
 //     - metrics 子 context 随父 ctx 取消，defer Wait 收束 Serve goroutine；
