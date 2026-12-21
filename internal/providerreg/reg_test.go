@@ -2,11 +2,21 @@ package providerreg
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/notes-bin/ddns6/internal/ddns"
 )
+
+// testRegSeq 为测试注册名提供进程内唯一后缀，避免 go test -count=2 因重复注册 panic。
+var testRegSeq atomic.Uint64
+
+// uniqueRegName 生成仅用于本测试进程的运营商名。
+func uniqueRegName(prefix string) string {
+	return fmt.Sprintf("%s-%d", prefix, testRegSeq.Add(1))
+}
 
 func TestAuthKey(t *testing.T) {
 	if got := AuthKey("secret-id"); got != "secret_id" {
@@ -43,7 +53,7 @@ func TestRequireAuth(t *testing.T) {
 }
 
 func TestRegisterLookupIsUpdateOnly(t *testing.T) {
-	const name = "test-only-provider-reg"
+	name := uniqueRegName("test-only-provider-reg")
 	Register(Descriptor{
 		Name:       name,
 		Short:      "test",
@@ -76,7 +86,7 @@ func TestRegisterLookupIsUpdateOnly(t *testing.T) {
 }
 
 func TestDuplicateRegisterPanics(t *testing.T) {
-	const name = "dup-provider-reg-test"
+	name := uniqueRegName("dup-provider-reg-test")
 	d := Descriptor{
 		Name: name, Short: "d", Capability: CapabilityFull,
 		New: func(auth map[string]string) (ddns.DNSProvider, error) { return nil, nil },
@@ -112,7 +122,7 @@ func TestRegisterInvalidCapabilityPanics(t *testing.T) {
 
 // TestLookupAllCloneFlags 验证 Lookup/All 返回的 Flags 为副本，修改不影响注册表。
 func TestLookupAllCloneFlags(t *testing.T) {
-	const name = "clone-flags-provider-reg-test"
+	name := uniqueRegName("clone-flags-provider-reg-test")
 	Register(Descriptor{
 		Name:       name,
 		Short:      "clone",
@@ -147,7 +157,7 @@ func TestLookupAllCloneFlags(t *testing.T) {
 
 // TestNewFromAuthWrapsNewError 验证 New 失败时错误带 provider 名。
 func TestNewFromAuthWrapsNewError(t *testing.T) {
-	const name = "new-err-provider-reg-test"
+	name := uniqueRegName("new-err-provider-reg-test")
 	base := errors.New("construct failed")
 	Register(Descriptor{
 		Name:       name,
