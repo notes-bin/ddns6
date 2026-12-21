@@ -60,8 +60,8 @@ func TestClient(t *testing.T) {
 				if got.Zone != "example.com" {
 					t.Errorf("Zone = %q, want example.com", got.Zone)
 				}
-				if got.ID != "www|AAAA" {
-					t.Errorf("ID = %q, want www|AAAA", got.ID)
+				if got.ID != "www|AAAA|2001:db8::1" {
+					t.Errorf("ID = %q, want www|AAAA|2001:db8::1", got.ID)
 				}
 				if got.Type != "AAAA" || got.TTL != 600 {
 					t.Errorf("Type/TTL = %s/%d", got.Type, got.TTL)
@@ -91,8 +91,8 @@ func TestClient(t *testing.T) {
 				if len(records) != 1 || records[0].Name != "example.com" {
 					t.Fatalf("unexpected records: %+v", records)
 				}
-				if records[0].ID != "@|AAAA" {
-					t.Errorf("ID = %q, want @|AAAA", records[0].ID)
+				if records[0].ID != "@|AAAA|2001:db8::9" {
+					t.Errorf("ID = %q, want @|AAAA|2001:db8::9", records[0].ID)
 				}
 			},
 		},
@@ -155,6 +155,8 @@ func TestClient(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/domains/example.com":
 					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodGet && r.URL.Path == "/domains/example.com/records/www/AAAA":
+					json.NewEncoder(w).Encode(rrset{Name: "www", Type: "AAAA", TTL: 600, Values: []string{"2001:db8::1"}})
 				case r.Method == http.MethodPut && r.URL.Path == "/domains/example.com/records/www/AAAA":
 					var got rrsetWriteBody
 					if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
@@ -171,7 +173,7 @@ func TestClient(t *testing.T) {
 			run: func(t *testing.T, c *Client) {
 				err := c.ModifyRecord(t.Context(), ddns.RecordInfo{
 					Name: "www.example.com", Zone: "example.com", Type: "AAAA",
-					Value: "2001:db8::2", TTL: 600, ID: "www|AAAA",
+					Value: "2001:db8::2", TTL: 600, ID: "www|AAAA|2001:db8::1",
 				})
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -184,6 +186,8 @@ func TestClient(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/domains/example.com":
 					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodGet && r.URL.Path == "/domains/example.com/records/www/AAAA":
+					json.NewEncoder(w).Encode(rrset{Name: "www", Type: "AAAA", TTL: 600, Values: []string{"2001:db8::1"}})
 				case r.Method == http.MethodDelete && r.URL.Path == "/domains/example.com/records/www/AAAA":
 					w.WriteHeader(http.StatusNoContent)
 				default:
@@ -192,7 +196,8 @@ func TestClient(t *testing.T) {
 			},
 			run: func(t *testing.T, c *Client) {
 				err := c.DeleteRecord(t.Context(), ddns.RecordInfo{
-					Name: "www.example.com", Zone: "example.com", Type: "AAAA", ID: "www|AAAA",
+					Name: "www.example.com", Zone: "example.com", Type: "AAAA",
+					ID: "www|AAAA|2001:db8::1", Value: "2001:db8::1",
 				})
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -276,6 +281,46 @@ func TestHTTPStatusError_Error(t *testing.T) {
 	got := err.Error()
 	if !strings.Contains(got, "400") || !strings.Contains(got, "bad") {
 		t.Fatalf("Error() = %q", got)
+	}
+}
+
+// TestGetRecords_Pagination 验证 records 列表按 page/per_page 翻页。
+func TestGetRecords_Pagination(t *testing.T) {
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/domains/example.com":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"fqdn":"example.com"}`))
+		case "/domains/example.com/records":
+			pages = append(pages, r.URL.Query().Get("page"))
+			if r.URL.Query().Get("per_page") != "100" {
+				t.Errorf("per_page = %q", r.URL.Query().Get("per_page"))
+			}
+			if r.URL.Query().Get("page") == "1" {
+				sets := make([]rrset, 100)
+				for i := range sets {
+					sets[i] = rrset{Name: fmt.Sprintf("h%d", i), Type: "AAAA", TTL: 600, Values: []string{"2001:db8::1"}}
+				}
+				json.NewEncoder(w).Encode(sets)
+				return
+			}
+			json.NewEncoder(w).Encode([]rrset{{Name: "last", Type: "AAAA", TTL: 600, Values: []string{"2001:db8::2"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-token", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pages) != 2 || pages[0] != "1" || pages[1] != "2" {
+		t.Fatalf("pages = %v", pages)
+	}
+	if len(records) != 101 {
+		t.Fatalf("got %d records, want 101", len(records))
 	}
 }
 

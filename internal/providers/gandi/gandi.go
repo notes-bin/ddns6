@@ -8,7 +8,7 @@
 //
 // 记录以 rrset 管理：相对名 apex 为 "@"。
 //
-// Add/Modify 使用 PUT 覆盖单值；Delete 删除整个 name/type rrset。
+// Add/Modify/Delete 对 RRset 做读改写，保留同名兄弟值。
 //
 // 构造：NewClient(token, opts…)。
 package gandi
@@ -44,7 +44,8 @@ type Client struct {
 	token      string
 	baseURL    string
 	httpClient *http.Client
-	zoneCache  sync.Map // zone 名称存在即为已知（值为 struct{}）
+	zoneCache  sync.Map   // zone 名称存在即为已知（值为 struct{}）
+	mu         sync.Mutex // 串行化 RRset 读改写
 }
 
 // Option 客户端配置选项。
@@ -92,43 +93,67 @@ type rrsetWriteBody struct {
 	Values []string `json:"rrset_values"`
 }
 
-// AddRecord 添加 DNS 记录（PUT 覆盖单值 RRset，适用于 DDNS 单 AAAA）。
+// AddRecord 添加 DNS 记录（读改写后 PUT 完整 RRset）。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
-	return c.putRecord(ctx, record)
+	return c.mutate(ctx, record, "add")
 }
 
-// ModifyRecord 修改 DNS 记录（PUT 覆盖单值 RRset）。
+// ModifyRecord 修改 DNS 记录（按旧值替换，保留兄弟值）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
-	return c.putRecord(ctx, record)
+	return c.mutate(ctx, record, "replace")
 }
 
-// putRecord 通过 PUT /domains/{domain}/records/{name}/{type} 写入单值 RRset。
-func (c *Client) putRecord(ctx context.Context, record ddns.RecordInfo) error {
+// mutate 对 Gandi RRset 做读改写。
+func (c *Client) mutate(ctx context.Context, record ddns.RecordInfo, action string) error {
 	zone, rrName, err := c.resolveRRName(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
 	}
+	recordType := cmp.Or(record.Type, "AAAA")
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	existing, found, err := c.getRRSet(ctx, zone, rrName, recordType)
+	if err != nil {
+		return err
+	}
+	values := append([]string{}, existing.Values...)
+	oldValue := record.ValueFromID()
+	switch action {
+	case "add":
+		if !containsGandi(values, record.Value) {
+			values = append(values, record.Value)
+		}
+	case "replace":
+		if !found {
+			return fmt.Errorf("gandi rrset not found for %s %s", rrName, recordType)
+		}
+		values = replaceGandi(values, oldValue, record.Value)
+	default:
+		return fmt.Errorf("unknown gandi mutate action: %s", action)
+	}
 
 	payload, err := json.Marshal(rrsetWriteBody{
 		TTL:    ddns.RecordTTL(record.TTL),
-		Values: []string{record.Value},
+		Values: values,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
 	path := fmt.Sprintf("/domains/%s/records/%s/%s",
-		url.PathEscape(zone), url.PathEscape(rrName), url.PathEscape(record.Type))
-	slog.Debug("writing Gandi LiveDNS record", "module", "gandi", "zone", zone, "name", rrName, "type", record.Type)
+		url.PathEscape(zone), url.PathEscape(rrName), url.PathEscape(recordType))
+	slog.Debug("writing Gandi LiveDNS record", "module", "gandi", "zone", zone, "name", rrName, "type", recordType)
 	_, err = c.doRequest(ctx, http.MethodPut, path, payload)
 	if err != nil {
 		return err
 	}
-	slog.Info("Gandi LiveDNS record written", "module", "gandi", "zone", zone, "name", rrName, "type", record.Type, "ipv6", record.Value)
+	slog.Info("Gandi LiveDNS record written", "module", "gandi", "zone", zone, "name", rrName, "type", recordType, "ipv6", record.Value)
 	return nil
 }
 
-// DeleteRecord 删除 DNS 记录（DELETE 整个 name/type RRset）。
+// DeleteRecord 删除 DNS 记录（只去掉目标值，空集才 DELETE 整个 RRset）。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zone, rrName, err := c.resolveRRName(ctx, record.Name, record.Zone)
 	if err != nil {
@@ -136,15 +161,100 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 	}
 	recordType := cmp.Or(record.Type, "AAAA")
 
-	path := fmt.Sprintf("/domains/%s/records/%s/%s",
-		url.PathEscape(zone), url.PathEscape(rrName), url.PathEscape(recordType))
-	slog.Debug("deleting Gandi LiveDNS record", "module", "gandi", "zone", zone, "name", rrName, "type", recordType)
-	_, err = c.doRequest(ctx, http.MethodDelete, path, nil)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	existing, found, err := c.getRRSet(ctx, zone, rrName, recordType)
 	if err != nil {
 		return err
 	}
-	slog.Info("Gandi LiveDNS record deleted", "module", "gandi", "zone", zone, "name", rrName, "type", recordType)
-	return nil
+	path := fmt.Sprintf("/domains/%s/records/%s/%s",
+		url.PathEscape(zone), url.PathEscape(rrName), url.PathEscape(recordType))
+	if !found {
+		return nil
+	}
+	remain := removeGandi(existing.Values, cmp.Or(record.ValueFromID(), record.Value))
+	if len(remain) == 0 {
+		slog.Debug("deleting Gandi LiveDNS record", "module", "gandi", "zone", zone, "name", rrName, "type", recordType)
+		_, err = c.doRequest(ctx, http.MethodDelete, path, nil)
+		if err != nil {
+			return err
+		}
+		slog.Info("Gandi LiveDNS record deleted", "module", "gandi", "zone", zone, "name", rrName, "type", recordType)
+		return nil
+	}
+	payload, err := json.Marshal(rrsetWriteBody{TTL: cmp.Or(existing.TTL, ddns.RecordTTL(record.TTL)), Values: remain})
+	if err != nil {
+		return fmt.Errorf("failed to marshal payload: %w", err)
+	}
+	_, err = c.doRequest(ctx, http.MethodPut, path, payload)
+	return err
+}
+
+// getRRSet 读取单条 name/type RRset；404 视为不存在。
+func (c *Client) getRRSet(ctx context.Context, zone, rrName, recordType string) (rrset, bool, error) {
+	path := fmt.Sprintf("/domains/%s/records/%s/%s",
+		url.PathEscape(zone), url.PathEscape(rrName), url.PathEscape(recordType))
+	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		if isNotFound(err) {
+			return rrset{}, false, nil
+		}
+		return rrset{}, false, err
+	}
+	var rs rrset
+	if err := json.Unmarshal(body, &rs); err != nil {
+		// 部分响应为数组
+		var list []rrset
+		if err2 := json.Unmarshal(body, &list); err2 != nil {
+			return rrset{}, false, fmt.Errorf("failed to decode gandi rrset: %w", err)
+		}
+		if len(list) == 0 {
+			return rrset{}, false, nil
+		}
+		return list[0], true, nil
+	}
+	return rs, true, nil
+}
+
+func containsGandi(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func replaceGandi(values []string, oldValue, newValue string) []string {
+	out := make([]string, 0, len(values)+1)
+	replaced := false
+	for _, v := range values {
+		if !replaced && v == oldValue {
+			out = append(out, newValue)
+			replaced = true
+			continue
+		}
+		if v == newValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	if !replaced {
+		out = append(out, newValue)
+	}
+	return out
+}
+
+func removeGandi(values []string, oldValue string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == oldValue {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // GetRecords 查询 DNS 记录（列出 zone 下指定类型的全部 rrset）。
@@ -153,25 +263,38 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if err != nil {
 		return nil, err
 	}
-	recordType = cmp.Or(recordType, "AAAA")
-
-	path := fmt.Sprintf("/domains/%s/records?rrset_type=%s", url.PathEscape(zone), url.QueryEscape(recordType))
 	slog.Debug("querying Gandi LiveDNS records", "module", "gandi", "zone", zone, "type", recordType)
-	body, err := c.doRequest(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, nil
+	const perPage = 100
+	sets, err := providerkit.CollectPages(ctx, func(ctx context.Context, page int) ([]rrset, bool, error) {
+		q := url.Values{}
+		if recordType != "" {
+			q.Set("rrset_type", recordType)
 		}
+		q.Set("page", fmt.Sprint(page))
+		q.Set("per_page", fmt.Sprint(perPage))
+		path := fmt.Sprintf("/domains/%s/records?%s", url.PathEscape(zone), q.Encode())
+		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			if isNotFound(err) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		var pageSets []rrset
+		if err := json.Unmarshal(body, &pageSets); err != nil {
+			return nil, false, fmt.Errorf("failed to decode gandi records: %w", err)
+		}
+		return pageSets, len(pageSets) >= perPage, nil
+	}, 1000)
+	if err != nil {
 		return nil, err
-	}
-
-	var sets []rrset
-	if err := json.Unmarshal(body, &sets); err != nil {
-		return nil, fmt.Errorf("failed to decode gandi records: %w", err)
 	}
 
 	result := make([]ddns.RecordInfo, 0, len(sets))
 	for _, rs := range sets {
+		if recordType != "" && !strings.EqualFold(rs.Type, recordType) {
+			continue
+		}
 		rrName := rs.Name
 		for _, v := range rs.Values {
 			name := zone
@@ -179,7 +302,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 				name = rrName + "." + zone
 			}
 			result = append(result, ddns.RecordInfo{
-				ID:    fmt.Sprintf("%s|%s", rrName, rs.Type),
+				ID:    fmt.Sprintf("%s|%s|%s", rrName, rs.Type, v),
 				Name:  name,
 				Zone:  zone,
 				Type:  rs.Type,
