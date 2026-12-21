@@ -12,6 +12,7 @@ package conoha
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -124,13 +126,19 @@ type domainItem struct {
 	Name string `json:"name"`
 }
 
-// recordItem 为 DNS 记录。
+// recordItem 为 DNS 记录。VPS2 使用 id，VPS3 使用 uuid。
 type recordItem struct {
 	ID   string `json:"id"`
+	UUID string `json:"uuid"`
 	Name string `json:"name"`
 	Type string `json:"type"`
 	Data string `json:"data"`
 	TTL  int    `json:"ttl"`
+}
+
+// recordID 返回记录标识，兼容 VPS2 id 与 VPS3 uuid。
+func (r recordItem) recordID() string {
+	return cmp.Or(r.ID, r.UUID)
 }
 
 // recordBody 为创建/修改记录的请求体。
@@ -213,24 +221,18 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	}
 
 	slog.Debug("querying ConoHa DNS records", "module", "conoha", "zone", zone, "type", recordType)
-	respBody, err := c.doRequest(ctx, http.MethodGet, recordsPath(id), nil)
+	items, err := c.listRecords(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var apiResult struct {
-		Records []recordItem `json:"records"`
-	}
-	if err := json.Unmarshal(respBody, &apiResult); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
 
-	result := make([]ddns.RecordInfo, 0, len(apiResult.Records))
-	for _, r := range apiResult.Records {
+	result := make([]ddns.RecordInfo, 0, len(items))
+	for _, r := range items {
 		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
 		result = append(result, ddns.RecordInfo{
-			ID:    r.ID,
+			ID:    r.recordID(),
 			Name:  trimDot(r.Name),
 			Zone:  zone,
 			Type:  r.Type,
@@ -239,6 +241,54 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		})
 	}
 	return result, nil
+}
+
+// listRecords 拉取 zone 记录。
+// VPS2 一次返回全量且忽略 limit/offset；VPS3 在 total_count 大于本页条数时再按 limit/offset 翻页。
+func (c *Client) listRecords(ctx context.Context, zoneID string) ([]recordItem, error) {
+	items, total, err := c.fetchRecords(ctx, zoneID, "")
+	if err != nil {
+		return nil, err
+	}
+	if total <= 0 || total <= len(items) {
+		return items, nil
+	}
+	const limit = 100
+	all := items
+	const maxPages = 1000
+	for page := 1; page < maxPages && len(all) < total; page++ {
+		q := url.Values{}
+		q.Set("limit", strconv.Itoa(limit))
+		q.Set("offset", strconv.Itoa(len(all)))
+		more, _, err := c.fetchRecords(ctx, zoneID, "?"+q.Encode())
+		if err != nil {
+			return nil, err
+		}
+		if len(more) == 0 {
+			break
+		}
+		all = append(all, more...)
+	}
+	if len(all) < total {
+		return nil, fmt.Errorf("conoha: records pagination exceeded maxPages=%d", maxPages)
+	}
+	return all, nil
+}
+
+// fetchRecords 请求记录列表；query 为空时不附加分页参数。
+func (c *Client) fetchRecords(ctx context.Context, zoneID, query string) ([]recordItem, int, error) {
+	respBody, err := c.doRequest(ctx, http.MethodGet, recordsPath(zoneID)+query, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	var apiResult struct {
+		Records    []recordItem `json:"records"`
+		TotalCount int          `json:"total_count"`
+	}
+	if err := json.Unmarshal(respBody, &apiResult); err != nil {
+		return nil, 0, fmt.Errorf("failed to decode response: %w", err)
+	}
+	return apiResult.Records, apiResult.TotalCount, nil
 }
 
 // writeTarget 解析写操作所需的 zone，并构造带尾点完整记录名的请求体。

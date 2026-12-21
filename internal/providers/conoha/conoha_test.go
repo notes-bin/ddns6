@@ -298,6 +298,88 @@ func TestFindDNSEndpoint(t *testing.T) {
 	}
 }
 
+// TestClient_GetRecords_Pagination 验证记录列表按 limit/offset 翻页。
+func TestClient_GetRecords_Pagination(t *testing.T) {
+	var offsets []string
+	server := newConohaServer(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+		if domainsOK(w, r) {
+			return
+		}
+		if r.URL.Path != "/v1/domains/dom-1/records" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		offsets = append(offsets, r.URL.Query().Get("offset"))
+		if r.URL.RawQuery == "" {
+			var b strings.Builder
+			b.WriteString(`{"total_count":101,"records":[`)
+			for i := 0; i < 100; i++ {
+				if i > 0 {
+					b.WriteByte(',')
+				}
+				fmt.Fprintf(&b, `{"id":"r%d","name":"h%d.example.com.","type":"AAAA","data":"2001:db8::1","ttl":600}`, i, i)
+			}
+			b.WriteString(`]}`)
+			_, _ = w.Write([]byte(b.String()))
+			return
+		}
+		_, _ = w.Write([]byte(`{"total_count":101,"records":[{"uuid":"r100","name":"last.example.com.","type":"AAAA","data":"2001:db8::2","ttl":600}]}`))
+	})
+	defer server.Close()
+
+	records, err := server.client().GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(offsets) != 2 || offsets[0] != "" || offsets[1] != "100" {
+		t.Fatalf("offsets = %v", offsets)
+	}
+	if len(records) != 101 {
+		t.Fatalf("got %d records, want 101", len(records))
+	}
+	if records[100].ID != "r100" {
+		t.Fatalf("VPS3 uuid id = %q", records[100].ID)
+	}
+}
+
+// TestClient_GetRecords_VPS2FullZone 验证 VPS2 一次返回全量时即使 ≥100 条也不翻页。
+func TestClient_GetRecords_VPS2FullZone(t *testing.T) {
+	var calls int
+	server := newConohaServer(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+		if domainsOK(w, r) {
+			return
+		}
+		if r.URL.Path != "/v1/domains/dom-1/records" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if r.URL.RawQuery != "" {
+			t.Errorf("VPS2 list should not send pagination query, got %s", r.URL.RawQuery)
+		}
+		calls++
+		var b strings.Builder
+		b.WriteString(`{"records":[`)
+		for i := 0; i < 101; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"id":"r%d","name":"h%d.example.com.","type":"AAAA","data":"2001:db8::1","ttl":600}`, i, i)
+		}
+		b.WriteString(`]}`)
+		_, _ = w.Write([]byte(b.String()))
+	})
+	defer server.Close()
+
+	records, err := server.client().GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("VPS2 list calls = %d, want 1", calls)
+	}
+	if len(records) != 101 {
+		t.Fatalf("got %d records, want 101", len(records))
+	}
+}
+
 // TestClient_IdentityError 验证 Identity 认证失败的错误透传。
 func TestClient_IdentityError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
