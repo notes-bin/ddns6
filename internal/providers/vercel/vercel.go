@@ -162,43 +162,69 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 // fulldomain 已是配置根域，整段作为注册 domain，不经 SplitDomain 取末两段。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
+	const (
+		limit    = 100
+		maxPages = 1000
+	)
+	result := make([]ddns.RecordInfo, 0)
+	until := ""
+	for page := 1; page <= maxPages; page++ {
+		apiURL := fmt.Sprintf("%s/v5/domains/%s/records?limit=%d", c.baseURL, url.PathEscape(domain), limit)
+		if until != "" {
+			apiURL += "&until=" + url.QueryEscape(until)
+		}
+		slog.Debug("querying Vercel DNS records", "module", "vercel", "domain", domain, "type", recordType, "page", page)
 
-	apiURL := fmt.Sprintf("%s/v5/domains/%s/records?limit=100", c.baseURL, url.PathEscape(domain))
-	slog.Debug("querying Vercel DNS records", "module", "vercel", "domain", domain, "type", recordType)
+		respBody, err := c.doRequest(ctx, http.MethodGet, apiURL, nil)
+		if err != nil {
+			return nil, err
+		}
 
-	respBody, err := c.doRequest(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
+		var apiResult struct {
+			Records    []dnsRecord `json:"records"`
+			Pagination struct {
+				Next json.RawMessage `json:"next"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(respBody, &apiResult); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
 
-	var apiResult struct {
-		Records []dnsRecord `json:"records"`
-	}
-	if err := json.Unmarshal(respBody, &apiResult); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
+		for _, r := range apiResult.Records {
+			if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+				continue
+			}
+			recordName := domain
+			if r.Name != "@" && r.Name != "" {
+				recordName = r.Name + "." + domain
+			}
+			result = append(result, ddns.RecordInfo{
+				ID:    r.ID,
+				Name:  recordName,
+				Zone:  domain,
+				Type:  r.Type,
+				Value: r.Value,
+				TTL:   r.TTL,
+			})
+		}
 
-	result := make([]ddns.RecordInfo, 0, len(apiResult.Records))
-	for _, r := range apiResult.Records {
-		if recordType != "" && r.Type != recordType {
+		next := strings.Trim(string(apiResult.Pagination.Next), `"`)
+		if next == "" || next == "null" {
+			if len(apiResult.Records) < limit {
+				return result, nil
+			}
+			if len(apiResult.Records) == 0 {
+				return result, nil
+			}
+			until = apiResult.Records[len(apiResult.Records)-1].ID
+			if until == "" {
+				return result, nil
+			}
 			continue
 		}
-
-		// 构建完整记录名（含根域名），确保后续 DeleteRecord 能正确提取根域名
-		recordName := domain
-		if r.Name != "@" && r.Name != "" {
-			recordName = r.Name + "." + domain
-		}
-		result = append(result, ddns.RecordInfo{
-			ID:    r.ID,
-			Name:  recordName,
-			Zone:  domain,
-			Type:  r.Type,
-			Value: r.Value,
-			TTL:   r.TTL,
-		})
+		until = next
 	}
-	return result, nil
+	return nil, fmt.Errorf("vercel: pagination exceeded maxPages=%d for %s", maxPages, domain)
 }
 
 // setAuth 设置 Bearer Token 认证头。
