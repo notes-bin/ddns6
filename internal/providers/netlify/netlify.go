@@ -39,7 +39,8 @@ type Client struct {
 	token      string
 	baseURL    string
 	httpClient *http.Client
-	zoneCache  sync.Map // zone 名称 -> zone ID
+	zoneCache  sync.Map   // zone 名称 -> zone ID
+	mu         sync.Mutex // 串行化 Add-then-Delete
 }
 
 // Option 客户端配置选项。
@@ -130,7 +131,9 @@ func (c *Client) addRecord(ctx context.Context, record ddns.RecordInfo) (string,
 
 	var created dnsRecord
 	if len(respBody) > 0 {
-		_ = json.Unmarshal(respBody, &created)
+		if err := json.Unmarshal(respBody, &created); err != nil {
+			return "", fmt.Errorf("failed to decode netlify create response: %w", err)
+		}
 	}
 	slog.Info("Netlify DNS record added successfully", "module", "netlify", "hostname", hostname, "type", record.Type, "ipv6", record.Value)
 	return created.ID, nil
@@ -143,6 +146,8 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	if record.ID == "" {
 		return fmt.Errorf("netlify modify requires record id")
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	newID, err := c.addRecord(ctx, record)
 	if err != nil {
 		return err
@@ -162,6 +167,9 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 
 // DeleteRecord 删除 DNS 记录。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
+	if record.ID == "" {
+		return fmt.Errorf("netlify delete requires record id")
+	}
 	zoneID, _, err := c.resolveRecord(ctx, record.Name, record.Zone)
 	if err != nil {
 		return err
