@@ -197,16 +197,31 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	url := c.baseURL + "/Record.List"
 	slog.Debug("querying DNSPod records", "module", "dnspod", "domain", domain, "type", recordType)
 
-	var resp recordListResponse
-	if err := c.post(ctx, url, params, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Status.Code != "1" {
-		return nil, fmt.Errorf("dnspod api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
+	const pageSize = 100
+	const maxPages = 1000
+	var all []dnspodRecord
+	for page := 0; page < maxPages; page++ {
+		pageParams := params.Clone()
+		pageParams.Set("offset", strconv.Itoa(page*pageSize))
+		pageParams.Set("length", strconv.Itoa(pageSize))
+		var resp recordListResponse
+		if err := c.post(ctx, url, pageParams, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Status.Code != "1" {
+			return nil, fmt.Errorf("dnspod api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
+		}
+		all = append(all, resp.Records...)
+		if len(resp.Records) < pageSize {
+			break
+		}
+		if page == maxPages-1 {
+			return nil, fmt.Errorf("dnspod: records pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
-	result := make([]ddns.RecordInfo, 0, len(resp.Records))
-	for _, r := range resp.Records {
+	result := make([]ddns.RecordInfo, 0, len(all))
+	for _, r := range all {
 		ttl, _ := strconv.Atoi(r.TTL)
 
 		// 拼完整 FQDN，确保后续 DeleteRecord 能正确拆根域名
