@@ -185,7 +185,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 
 	result := make([]ddns.RecordInfo, 0, len(sets))
 	for _, s := range sets {
-		if recordType != "" && s.Type != recordType {
+		if recordType != "" && !strings.EqualFold(s.Type, recordType) {
 			continue
 		}
 		vals, err := s.values()
@@ -236,7 +236,7 @@ func (c *Client) updateSet(ctx context.Context, zone, sub, recordType string, tt
 
 	var current []string
 	for _, s := range sets {
-		if s.Type != recordType || (s.Name != sub && (sub != "" || s.Name != "@")) {
+		if !strings.EqualFold(s.Type, recordType) || (s.Name != sub && (sub != "" || s.Name != "@")) {
 			continue
 		}
 		vals, err := s.values()
