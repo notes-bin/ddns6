@@ -313,7 +313,8 @@ func (c *Client) findZone(ctx context.Context, fulldomain string) (int64, string
 func (c *Client) listZones(ctx context.Context) ([]dnsZone, error) {
 	const perPage = 100
 	var all []dnsZone
-	for page := 1; ; page++ {
+	const maxPages = 1000
+	for page := 1; page <= maxPages; page++ {
 		path := fmt.Sprintf("/dnszone?page=%d&perPage=%d", page, perPage)
 		body, err := c.doRequest(ctx, http.MethodGet, path, nil)
 		if err != nil {
@@ -325,10 +326,10 @@ func (c *Client) listZones(ctx context.Context) ([]dnsZone, error) {
 		}
 		all = append(all, resp.Items...)
 		if len(resp.Items) < perPage {
-			break
+			return all, nil
 		}
 	}
-	return all, nil
+	return nil, fmt.Errorf("bunny: zone pagination exceeded maxPages=%d", maxPages)
 }
 
 // recordTypeToInt 将记录类型字符串转为 Bunny 数字枚举。
