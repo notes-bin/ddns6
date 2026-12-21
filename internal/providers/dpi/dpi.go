@@ -177,15 +177,30 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if recordType != "" {
 		params.Set("record_type", recordType)
 	}
-	var resp recordListResponse
-	if err := c.post(ctx, "/Record.List", params, &resp); err != nil {
-		return nil, err
+	const pageSize = 100
+	const maxPages = 1000
+	var all []record
+	for page := 0; page < maxPages; page++ {
+		pageParams := params.Clone()
+		pageParams.Set("offset", strconv.Itoa(page*pageSize))
+		pageParams.Set("length", strconv.Itoa(pageSize))
+		var resp recordListResponse
+		if err := c.post(ctx, "/Record.List", pageParams, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Status.Code != "1" {
+			return nil, fmt.Errorf("dnspod intl api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
+		}
+		all = append(all, resp.Records...)
+		if len(resp.Records) < pageSize {
+			break
+		}
+		if page == maxPages-1 {
+			return nil, fmt.Errorf("dpi: records pagination exceeded maxPages=%d", maxPages)
+		}
 	}
-	if resp.Status.Code != "1" {
-		return nil, fmt.Errorf("dnspod intl api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
-	}
-	result := make([]ddns.RecordInfo, 0, len(resp.Records))
-	for _, r := range resp.Records {
+	result := make([]ddns.RecordInfo, 0, len(all))
+	for _, r := range all {
 		ttl, _ := strconv.Atoi(r.TTL)
 		name := domain
 		if r.Name != "" && r.Name != "@" {
