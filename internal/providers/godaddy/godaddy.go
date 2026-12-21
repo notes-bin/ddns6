@@ -175,43 +175,52 @@ func (c *Client) deleteRecordsByValue(ctx context.Context, domain, subDomain, rt
 	return c.updateRecords(ctx, domain, subDomain, rtype, newRecords)
 }
 
-// GetRecords 查询 DNS 记录（按根域与子域名拉取指定类型记录集）。
+// GetRecords 查询 DNS 记录（列出 zone 下指定类型的全部记录）。
+// 编排层传入的通常是根域，但即使传入 FQDN 也返回整区，由调用方按子域名过滤。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
-	subDomain, domain, err := c.getRootDomain(ctx, fulldomain, "")
+	_, domain, err := c.getRootDomain(ctx, fulldomain, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get root domain: %w", err)
 	}
 
-	records, err := c.getRecords(ctx, domain, subDomain, recordType)
+	// subDomain 为 "@" 时不带 name 路径，返回该类型在 zone 内的全部记录
+	records, err := c.getRecords(ctx, domain, "@", recordType)
 	if err != nil {
 		return nil, err
 	}
 
-	result := make([]ddns.RecordInfo, len(records))
-	for i, r := range records {
+	result := make([]ddns.RecordInfo, 0, len(records))
+	for _, r := range records {
+		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
+			continue
+		}
 		// 构建完整记录名（含根域名），确保后续 DeleteRecord 能正确提取根域名
 		recordName := domain
 		if r.Name != "@" && r.Name != "" {
 			recordName = r.Name + "." + domain
 		}
-		result[i] = ddns.RecordInfo{
+		result = append(result, ddns.RecordInfo{
 			ID:    r.Data, // GoDaddy 无 ID 概念，用值作为标识
 			Name:  recordName,
 			Zone:  domain,
 			Type:  r.Type,
 			Value: r.Data,
 			TTL:   r.TTL,
-		}
+		})
 	}
 	return result, nil
 }
 
-// getRecords 获取指定类型的记录。
+// getRecords 获取指定类型的记录。空 rtype 且 subDomain 为 @ 时列出 zone 全部记录。
 func (c *Client) getRecords(ctx context.Context, domain, subDomain, rtype string) ([]dnsRecord, error) {
-	// subDomain 为 "@" 时表示根域名，不传入 name 路径段以获取该域名下所有记录
-	reqURL := fmt.Sprintf("%s/domains/%s/records/%s", c.baseURL, url.PathEscape(domain), url.PathEscape(rtype))
-	if subDomain != "@" {
-		reqURL += "/" + url.PathEscape(subDomain)
+	var reqURL string
+	switch {
+	case rtype == "" && subDomain == "@":
+		reqURL = fmt.Sprintf("%s/domains/%s/records", c.baseURL, url.PathEscape(domain))
+	case subDomain == "@":
+		reqURL = fmt.Sprintf("%s/domains/%s/records/%s", c.baseURL, url.PathEscape(domain), url.PathEscape(rtype))
+	default:
+		reqURL = fmt.Sprintf("%s/domains/%s/records/%s/%s", c.baseURL, url.PathEscape(domain), url.PathEscape(rtype), url.PathEscape(subDomain))
 	}
 	var records []dnsRecord
 	err := c.makeRequest(ctx, "GET", reqURL, nil, &records)
@@ -253,6 +262,9 @@ func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (st
 			slog.Info("GoDaddy root domain found", "module", "godaddy", "root", h, "subdomain", subDomain)
 			return subDomain, h, nil
 		}
+		if !isGoDaddyNotFound(err) {
+			return "", "", err
+		}
 	}
 
 	// 兜底：完整域名即为根域名，使用 @ 表示 apex 记录
@@ -260,8 +272,16 @@ func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (st
 	if err == nil {
 		return "@", domain, nil
 	}
+	if !isGoDaddyNotFound(err) {
+		return "", "", err
+	}
 
 	return "", "", fmt.Errorf("could not find root domain for %s", domain)
+}
+
+// isGoDaddyNotFound 判断 getDomain 失败是否为 HTTP 404。
+func isGoDaddyNotFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "status 404")
 }
 
 // getDomain 检查域名是否存在于 GoDaddy 账户。

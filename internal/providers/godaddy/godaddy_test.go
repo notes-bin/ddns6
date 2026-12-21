@@ -15,12 +15,15 @@ func newGoDaddyTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(r.URL.Path, "/domains/") && !strings.Contains(r.URL.Path, "/records/") {
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"domain": "example.com"}`))
-		} else {
+		if strings.Contains(r.URL.Path, "/records") {
 			w.WriteHeader(http.StatusOK)
 			fmt.Fprintf(w, `[{"data": "192.168.1.1", "name": "test", "type": "A", "ttl": 600}]`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/domains/") {
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{"domain": "example.com"}`))
+			return
 		}
 	}))
 }
@@ -78,6 +81,31 @@ func TestGetRecords(t *testing.T) {
 
 	if len(records) != 1 {
 		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+}
+
+// TestGetRecords_AllTypes 验证空 type 请求 /records 且不过滤类型。
+func TestGetRecords_AllTypes(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/records") {
+			fmt.Fprintf(w, `[{"data":"2001:db8::1","name":"test","type":"AAAA","ttl":600},{"data":"192.0.2.1","name":"test","type":"A","ttl":600}]`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/domains/") {
+			w.Write([]byte(`{"domain":"example.com"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	records, err := NewClient("testKey", "testSecret", WithBaseURL(ts.URL)).GetRecords(t.Context(), "test.example.com", "")
+	if err != nil {
+		t.Fatalf("GetRecords failed: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %d", len(records))
 	}
 }
 
