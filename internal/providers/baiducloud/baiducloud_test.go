@@ -39,6 +39,34 @@ func TestClient_GetRecords(t *testing.T) {
 	if records[0].Value != "2001:db8::1" {
 		t.Errorf("expected 2001:db8::1, got %s", records[0].Value)
 	}
+	if records[0].Type != "AAAA" {
+		t.Errorf("Type = %q, want AAAA", records[0].Type)
+	}
+}
+
+// TestClient_GetRecords_AllTypes 验证空 type 返回全部类型且 Type 取自 RDType。
+func TestClient_GetRecords_AllTypes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(baiduListResponse{
+			Result: []dnsRecord{
+				{RecordID: "rec1", Domain: "www", RDType: "AAAA", RData: "2001:db8::1", TTL: 300},
+				{RecordID: "rec2", Domain: "www", RDType: "A", RData: "192.0.2.1", TTL: 300},
+			},
+			TotalCount: 2,
+		})
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-key", "test-secret", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %d", len(records))
+	}
+	if records[1].Type != "A" || records[1].Value != "192.0.2.1" {
+		t.Errorf("unexpected A record: %+v", records[1])
+	}
 }
 
 // TestClient_GetRecords_MultiPartTLD 验证多段 TLD 根域整段作为 zone。

@@ -73,15 +73,40 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
+// recordID 兼容百度云 recordId 的数字或字符串形态。
+type recordID string
+
+func (id *recordID) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		*id = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*id = recordID(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*id = recordID(n.String())
+	return nil
+}
+
 // dnsRecord 百度云 DNS 记录。
 type dnsRecord struct {
-	RecordID string `json:"recordId,omitempty"`
-	Domain   string `json:"domain"`
-	RDType   string `json:"rdtype"`
-	TTL      int    `json:"ttl,omitzero"`
-	RData    string `json:"rdata"`
-	View     string `json:"view"`
-	ZoneName string `json:"zoneName"`
+	RecordID recordID `json:"recordId,omitempty"`
+	Domain   string   `json:"domain"`
+	RDType   string   `json:"rdtype"`
+	TTL      int      `json:"ttl,omitzero"`
+	RData    string   `json:"rdata"`
+	View     string   `json:"view"`
+	ZoneName string   `json:"zoneName"`
 }
 
 // baiduListResponse 为 resolve/list 接口响应。
@@ -120,19 +145,14 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	rootDomain, subDomain := splitDomain(record.Name, record.Zone)
 
 	var recordView string
-	listPayload := map[string]any{"domain": rootDomain, "pageNum": 1, "pageSize": 1000}
-	raw, listErr := c.request(ctx, http.MethodPost, c.baseURL+"/v1/domain/resolve/list", listPayload)
+	listed, listErr := c.listAllRecords(ctx, rootDomain)
 	if listErr != nil {
 		return fmt.Errorf("baiducloud list records before modify failed: %w", listErr)
 	}
-	var listResp baiduListResponse
-	if err := json.Unmarshal(raw, &listResp); err != nil {
-		return fmt.Errorf("baiducloud decode list response failed: %w", err)
-	}
-	if i := slices.IndexFunc(listResp.Result, func(r dnsRecord) bool {
-		return r.RecordID == record.ID
+	if i := slices.IndexFunc(listed, func(r dnsRecord) bool {
+		return string(r.RecordID) == record.ID
 	}); i >= 0 {
-		recordView = listResp.Result[i].View
+		recordView = listed[i].View
 	}
 
 	payload := map[string]any{
@@ -190,29 +210,16 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 // fulldomain 已是配置根域，整段作为 zone，不经 SplitDomain 取末两段。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zoneName := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
-
-	payload := map[string]any{
-		"domain":   zoneName,
-		"pageNum":  1,
-		"pageSize": 1000,
-	}
-
-	url := c.baseURL + "/v1/domain/resolve/list"
 	slog.Debug("querying BaiduCloud DNS records", "module", "baiducloud", "zone", zoneName)
 
-	resp, err := c.request(ctx, http.MethodPost, url, payload)
+	listed, err := c.listAllRecords(ctx, zoneName)
 	if err != nil {
 		return nil, err
 	}
 
-	var listResp baiduListResponse
-	if err := json.Unmarshal(resp, &listResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	result := make([]ddns.RecordInfo, 0, len(listResp.Result))
-	for _, r := range listResp.Result {
-		if r.RDType != recordType {
+	result := make([]ddns.RecordInfo, 0, len(listed))
+	for _, r := range listed {
+		if recordType != "" && !strings.EqualFold(r.RDType, recordType) {
 			continue
 		}
 		recordName := zoneName
@@ -220,15 +227,45 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			recordName = r.Domain + "." + zoneName
 		}
 		result = append(result, ddns.RecordInfo{
-			ID:    r.RecordID,
+			ID:    string(r.RecordID),
 			Name:  recordName,
 			Zone:  zoneName,
-			Type:  recordType,
+			Type:  r.RDType,
 			Value: r.RData,
 			TTL:   r.TTL,
 		})
 	}
 	return result, nil
+}
+
+// listAllRecords 按 pageNo 翻页拉全 resolve/list。
+func (c *Client) listAllRecords(ctx context.Context, zoneName string) ([]dnsRecord, error) {
+	const pageSize = 100
+	const maxPages = 1000
+	var all []dnsRecord
+	for page := 1; page <= maxPages; page++ {
+		payload := map[string]any{
+			"domain":   zoneName,
+			"pageNo":   page,
+			"pageSize": pageSize,
+		}
+		resp, err := c.request(ctx, http.MethodPost, c.baseURL+"/v1/domain/resolve/list", payload)
+		if err != nil {
+			return nil, err
+		}
+		var listResp baiduListResponse
+		if err := json.Unmarshal(resp, &listResp); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
+		all = append(all, listResp.Result...)
+		if listResp.TotalCount > 0 && len(all) >= listResp.TotalCount {
+			return all, nil
+		}
+		if len(listResp.Result) < pageSize {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("baiducloud: records pagination exceeded maxPages=%d", maxPages)
 }
 
 // request 执行 BCE 签名 HTTP 请求并返回响应体。
