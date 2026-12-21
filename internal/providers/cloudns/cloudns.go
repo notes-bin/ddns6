@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,22 +160,36 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		return nil, err
 	}
 
-	params := url.Values{"domain-name": {zone}}
-	if recordType != "" {
-		params.Set("type", recordType)
-	}
-	body, err := c.call(ctx, "dns/records.json", params)
-	if err != nil {
-		return nil, err
-	}
-	items, err := parseRecords(body)
-	if err != nil {
-		return nil, err
+	const rowsPerPage = 100
+	const maxPages = 1000
+	var items []recordItem
+	for page := 1; page <= maxPages; page++ {
+		params := url.Values{"domain-name": {zone}}
+		if recordType != "" {
+			params.Set("type", recordType)
+		}
+		params.Set("page", strconv.Itoa(page))
+		params.Set("rows-per-page", strconv.Itoa(rowsPerPage))
+		body, err := c.call(ctx, "dns/records.json", params)
+		if err != nil {
+			return nil, err
+		}
+		pageItems, err := parseRecords(body)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, pageItems...)
+		if len(pageItems) < rowsPerPage {
+			break
+		}
+		if page == maxPages {
+			return nil, fmt.Errorf("cloudns: records pagination exceeded maxPages=%d", maxPages)
+		}
 	}
 
 	result := make([]ddns.RecordInfo, 0, len(items))
 	for _, it := range items {
-		if recordType != "" && it.Type != recordType {
+		if recordType != "" && !strings.EqualFold(it.Type, recordType) {
 			continue
 		}
 		name := zone
