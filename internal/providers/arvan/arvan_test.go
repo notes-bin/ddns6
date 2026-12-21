@@ -115,6 +115,38 @@ func TestClient_GetRecords(t *testing.T) {
 	}
 }
 
+// TestClient_GetRecords_AllTypes 验证空 type 按记录类型解析 CNAME/TXT/MX value。
+func TestClient_GetRecords_AllTypes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("type") != "" {
+			t.Errorf("empty type should omit type query, got %s", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"c1","type":"cname","name":"blog","value":{"host":"target.example.com.","host_header":"source"},"ttl":600},
+			{"id":"t1","type":"txt","name":"_acme","value":{"text":"token"},"ttl":120},
+			{"id":"m1","type":"mx","name":"@","value":{"host":"mail.example.com","priority":10},"ttl":3600}
+		],"meta":{"current_page":1,"last_page":1}}`))
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-token", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("expected 3 records, got %+v", records)
+	}
+	if records[0].Type != "CNAME" || records[0].Value != "target.example.com" {
+		t.Errorf("unexpected CNAME: %+v", records[0])
+	}
+	if records[1].Type != "TXT" || records[1].Value != "token" {
+		t.Errorf("unexpected TXT: %+v", records[1])
+	}
+	if records[2].Type != "MX" || records[2].Value != "mail.example.com" {
+		t.Errorf("unexpected MX: %+v", records[2])
+	}
+}
+
 // TestClient_AddRecord 验证 POST 请求体（value 数组、小写 type、apex 为 @、TTL 取整）。
 func TestClient_AddRecord(t *testing.T) {
 	var gotBody recordBody

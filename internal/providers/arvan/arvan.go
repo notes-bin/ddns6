@@ -207,7 +207,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
-		ip, err := parseAAAAValue(r.Value)
+		value, err := parseRecordValue(r.Type, r.Value)
 		if err != nil {
 			slog.Warn("skipping Arvan record with undecodable value", "module", "arvan", "id", r.ID, "type", r.Type, "error", err)
 			continue
@@ -221,11 +221,80 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			Name:  name,
 			Zone:  domain,
 			Type:  strings.ToUpper(r.Type),
-			Value: ip,
+			Value: value,
 			TTL:   r.TTL,
 		})
 	}
 	return result, nil
+}
+
+// parseRecordValue 按记录类型解析 Arvan value 对象。
+func parseRecordValue(recordType string, raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	switch strings.ToLower(recordType) {
+	case "a", "aaaa", "":
+		return parseAAAAValue(raw)
+	case "cname", "ns", "mx":
+		var obj struct {
+			Host string `json:"host"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode %s value: %w", recordType, err)
+		}
+		return strings.TrimSuffix(obj.Host, "."), nil
+	case "aname":
+		var obj struct {
+			Location string `json:"location"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode aname value: %w", err)
+		}
+		return strings.TrimSuffix(obj.Location, "."), nil
+	case "txt", "spf", "dkim":
+		var obj struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode %s value: %w", recordType, err)
+		}
+		return obj.Text, nil
+	case "srv":
+		var obj struct {
+			Target string `json:"target"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode srv value: %w", err)
+		}
+		return strings.TrimSuffix(obj.Target, "."), nil
+	case "ptr":
+		var obj struct {
+			Domain string `json:"domain"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode ptr value: %w", err)
+		}
+		return strings.TrimSuffix(obj.Domain, "."), nil
+	case "caa":
+		var obj struct {
+			Tag   string `json:"tag"`
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", fmt.Errorf("decode caa value: %w", err)
+		}
+		return strings.TrimSpace(obj.Tag + " " + obj.Value), nil
+	default:
+		if v, err := parseAAAAValue(raw); err == nil && v != "" {
+			return v, nil
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			return s, nil
+		}
+		return "", fmt.Errorf("unsupported arvan value for type %s", recordType)
+	}
 }
 
 // parseAAAAValue 解析 A/AAAA 的 value：规范为 [{ip}]，并兼容历史单对象 {"ip":...}。
