@@ -2,6 +2,7 @@ package vercel
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -246,5 +247,68 @@ func TestClient_APIError(t *testing.T) {
 	_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+}
+
+// TestClient_GetRecords_PaginationNextNull 验证满页且 next=null 时停止，不用记录 ID 当 until。
+func TestClient_GetRecords_PaginationNextNull(t *testing.T) {
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Query().Get("until") != "" {
+			t.Errorf("until should be empty when pagination.next is null, got %q", r.URL.Query().Get("until"))
+		}
+		records := make([]dnsRecord, 100)
+		for i := range records {
+			records[i] = dnsRecord{ID: fmt.Sprintf("rec_%d", i), Type: "AAAA", Name: "www", Value: "2001:db8::1", TTL: 60}
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"records":    records,
+			"pagination": map[string]any{"next": nil},
+		})
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL))
+	got, err := client.GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if hits != 1 {
+		t.Fatalf("expected 1 page, hits=%d", hits)
+	}
+	if len(got) != 100 {
+		t.Fatalf("expected 100 records, got %d", len(got))
+	}
+}
+
+// TestClient_GetRecords_PaginationNextTimestamp 验证 pagination.next 时间戳作为 until。
+func TestClient_GetRecords_PaginationNextTimestamp(t *testing.T) {
+	var untils []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		untils = append(untils, r.URL.Query().Get("until"))
+		if r.URL.Query().Get("until") == "" {
+			json.NewEncoder(w).Encode(map[string]any{
+				"records":    []dnsRecord{{ID: "rec_1", Type: "AAAA", Name: "www", Value: "2001:db8::1", TTL: 60}},
+				"pagination": map[string]any{"next": 1612264332000},
+			})
+			return
+		}
+		if r.URL.Query().Get("until") != "1612264332000" {
+			t.Errorf("until = %q, want timestamp", r.URL.Query().Get("until"))
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"records":    []dnsRecord{{ID: "rec_2", Type: "AAAA", Name: "api", Value: "2001:db8::2", TTL: 60}},
+			"pagination": map[string]any{"next": nil},
+		})
+	}))
+	defer server.Close()
+
+	got, err := NewClient("test-token", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 records, got %+v", got)
 	}
 }

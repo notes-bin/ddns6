@@ -208,19 +208,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			})
 		}
 
+		// pagination.next 为下一页 until 时间戳；null/缺省表示结束。until 不得使用记录 ID。
 		next := strings.Trim(string(apiResult.Pagination.Next), `"`)
 		if next == "" || next == "null" {
-			if len(apiResult.Records) < limit {
-				return result, nil
-			}
-			if len(apiResult.Records) == 0 {
-				return result, nil
-			}
-			until = apiResult.Records[len(apiResult.Records)-1].ID
-			if until == "" {
-				return result, nil
-			}
-			continue
+			return result, nil
 		}
 		until = next
 	}
