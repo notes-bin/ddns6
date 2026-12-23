@@ -5,7 +5,8 @@
 //
 // zone 通过 GET /domains 列出账号域名，再按 ZoneCandidates 从长到短匹配。
 // 记录：GET/POST /domains/{id}/dns，PUT/DELETE /domains/{id}/dns/{recordId}。
-// apex 的 host 为 "@"。TTL 须为 60 的倍数，范围 60..604800。
+// RecordInfo.ID 为官方数字 ID。apex 的 host 为 "@"。
+// TTL 须为 60 的倍数，范围 60..604800。
 //
 // 构造：NewClient(token, secret, opts…)。
 package domeneshop
@@ -33,8 +34,8 @@ var _ ddns.DNSProvider = (*Client)(nil)
 const (
 	// defaultBaseURL 为 Domeneshop API v0 基址。
 	defaultBaseURL = "https://api.domeneshop.no/v0"
-	minTTL         = 60
-	maxTTL         = 604800
+	minTTL         = 60     // API 允许的最小 TTL（秒）
+	maxTTL         = 604800 // API 允许的最大 TTL（秒，7 天）
 )
 
 // Client Domeneshop DNS API 客户端。
@@ -133,7 +134,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 按记录 ID 更新 DNS 记录（PUT /domains/{id}/dns/{recordId}）。
+// ModifyRecord 按记录 ID 更新 DNS 记录（PUT /domains/{id}/dns/{recordId}）。须提供 RecordInfo.ID。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("domeneshop: record id is required to modify a record")
@@ -159,7 +160,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// DeleteRecord 按记录 ID 删除 DNS 记录。
+// DeleteRecord 按记录 ID 删除 DNS 记录。须提供 RecordInfo.ID。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("domeneshop: record id is required to delete a record")

@@ -11,6 +11,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/ddns"
 )
 
+// newTestServer 校验 HTTP Basic 并将请求交给 handle。
 func newTestServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body []byte)) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +27,7 @@ func newTestServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 	}))
 }
 
+// newClient 创建指向测试服务的客户端。
 func newClient(srv *httptest.Server) *Client {
 	return NewClient("tok", "sec", WithBaseURL(srv.URL))
 }
