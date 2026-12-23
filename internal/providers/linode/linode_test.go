@@ -29,7 +29,14 @@ func TestClient(t *testing.T) {
 					})
 					return
 				}
-				if r.Header.Get("X-Filter") != "" {
+				if filter := r.Header.Get("X-Filter"); filter != "" {
+					if strings.Contains(filter, "%") {
+						t.Errorf("X-Filter must be raw JSON, got %q", filter)
+					}
+					var parsed map[string]string
+					if err := json.Unmarshal([]byte(filter), &parsed); err != nil {
+						t.Errorf("X-Filter JSON: %v (%q)", err, filter)
+					}
 					json.NewEncoder(w).Encode(map[string]any{
 						"data": []domain{{ID: 123, Domain: "example.com"}},
 					})
@@ -51,6 +58,13 @@ func TestClient(t *testing.T) {
 			name: "AddRecord",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/records") {
+					var payload map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Errorf("decode add body: %v", err)
+					}
+					if payload["name"] != "www" {
+						t.Errorf("name = %v, want www", payload["name"])
+					}
 					w.WriteHeader(http.StatusCreated)
 					return
 				}
@@ -99,6 +113,33 @@ func TestClient(t *testing.T) {
 				}
 				if !strings.Contains(err.Error(), "403") {
 					t.Errorf("expected status 403 in error, got: %v", err)
+				}
+			},
+		},
+		{
+			name: "AddRecordApex",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/records") {
+					var payload map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Errorf("decode add body: %v", err)
+					}
+					if payload["name"] != "" {
+						t.Errorf("apex name = %v, want empty string", payload["name"])
+					}
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]any{
+					"data": []domain{{ID: 123, Domain: "example.com"}},
+				})
+			},
+			run: func(t *testing.T, c *Client) {
+				err := c.AddRecord(t.Context(), ddns.RecordInfo{
+					Name: "example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1", TTL: 600,
+				})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
 				}
 			},
 		},

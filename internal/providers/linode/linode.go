@@ -7,7 +7,6 @@ package linode
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -225,7 +224,10 @@ func (c *Client) resolveDomain(ctx context.Context, name, zone string) (domainID
 	if err != nil {
 		return 0, "", err
 	}
-	sub = cmp.Or(sub, "@")
+	// Linode apex 主机名为空字符串，不接受 "@"
+	if sub == "@" {
+		sub = ""
+	}
 	return id, sub, nil
 }
 
@@ -236,8 +238,8 @@ func (c *Client) findDomainID(ctx context.Context, fulldomain string) (int, stri
 		if err != nil {
 			return 0, "", fmt.Errorf("failed to marshal linode filter: %w", err)
 		}
-		filter := url.QueryEscape(string(filterBytes))
-		body, err := c.doRequestWithFilter(ctx, filter)
+		// X-Filter 必须是原始 JSON，不能 QueryEscape
+		body, err := c.doRequestWithFilter(ctx, string(filterBytes))
 		if err != nil {
 			return 0, "", err
 		}
@@ -269,7 +271,7 @@ func (c *Client) findDomainID(ctx context.Context, fulldomain string) (int, stri
 	return 0, "", fmt.Errorf("linode domain not found for %s", fulldomain)
 }
 
-// doRequestWithFilter 带 X-Filter 头的域名列表查询（filter 已 QueryEscape）。
+// doRequestWithFilter 带 X-Filter 头的域名列表查询（filter 为原始 JSON）。
 func (c *Client) doRequestWithFilter(ctx context.Context, filter string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"?page_size=500", nil)
 	if err != nil {
