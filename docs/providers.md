@@ -18,7 +18,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 43 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 44 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -46,6 +46,7 @@
 | `godaddy` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | GoDaddy DNS - 需 --api-key 和 --api-secret |
 | `he` | `--password` | `password` | 受限 | Hurricane Electric DNS (free DNS hosting) - 需 --password |
 | `hetzner` | `--token` | `token` | 支持 | Hetzner Cloud DNS - 需 --token |
+| `hostinger` | `--token` | `token` | 支持 | Hostinger DNS - 需 --token |
 | `huaweicloud` | `--access-key` `--secret-key` | `access_key` `secret_key` | 支持 | Huawei Cloud DNS - 需 --access-key 和 --secret-key |
 | `infomaniak` | `--token` | `token` | 支持 | Infomaniak DNS - 需 --token |
 | `ionos` | `--prefix` `--secret` | `prefix` `secret` | 支持 | IONOS DNS - 需 --prefix 和 --secret |

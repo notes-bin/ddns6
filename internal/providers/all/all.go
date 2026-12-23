@@ -29,6 +29,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/godaddy"
 	_ "github.com/notes-bin/ddns6/internal/providers/he"
 	_ "github.com/notes-bin/ddns6/internal/providers/hetzner"
+	_ "github.com/notes-bin/ddns6/internal/providers/hostinger"
 	_ "github.com/notes-bin/ddns6/internal/providers/huaweicloud"
 	_ "github.com/notes-bin/ddns6/internal/providers/infomaniak"
 	_ "github.com/notes-bin/ddns6/internal/providers/ionos"
