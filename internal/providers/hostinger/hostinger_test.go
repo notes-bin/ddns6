@@ -26,6 +26,7 @@ func newTestServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 	}))
 }
 
+// newClient 创建指向测试服务的客户端。
 func newClient(srv *httptest.Server) *Client {
 	return NewClient("test-token", WithBaseURL(srv.URL))
 }

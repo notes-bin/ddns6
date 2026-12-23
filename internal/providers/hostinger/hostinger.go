@@ -5,9 +5,11 @@
 //
 // zone 经 GET /zones/{domain} 按 ZoneCandidates 探测；仅 404 试下一候选。
 // 记录为 RRset：GET 列出整区；POST /zones/{domain}/records 新增单值；
-// PATCH 按当前值替换；DELETE 带 content 只删目标值。
-// 写路径加锁，因官方 PATCH/DELETE 对同名同类型为非原子读改写。
-// 同名存在 disabled 值时 PATCH/DELETE 返回 409，回退为 PUT overwrite 并保留 is_disabled。
+// PATCH 按当前值替换；DELETE 须带 content，只删目标值。
+// RecordInfo.ID 编码为 "相对名|类型|值"。GetRecords 跳过 is_disabled。
+//
+// 写路径加锁。同名存在 disabled 值时 PATCH/DELETE 返回 409，
+// 回退 PUT overwrite 并保留 is_disabled。
 //
 // 构造：NewClient(token, opts…)。
 package hostinger
@@ -138,7 +140,7 @@ func (e *httpStatusError) Error() string {
 	return fmt.Sprintf("hostinger api error: status %d, body: %s", e.status, e.body)
 }
 
-// AddRecord 添加 DNS 记录（POST /zones/{domain}/records）。
+// AddRecord 添加 DNS 记录（POST /zones/{domain}/records）。写路径持有互斥锁。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -165,7 +167,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 }
 
 // ModifyRecord 按当前值替换 DNS 记录（PATCH /zones/{domain}/records）。
-// 同名存在 disabled 值导致 409 时，回退 PUT overwrite 并保留禁用标志。
+// 旧值取自 RecordInfo.ID。同名存在 disabled 值导致 409 时，回退 PUT overwrite 并保留禁用标志。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("hostinger: current record value is required to modify")
@@ -206,7 +208,8 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// DeleteRecord 删除 DNS 记录（DELETE /zones/{domain}，带 content 只删目标值）。
+// DeleteRecord 删除 DNS 记录（DELETE /zones/{domain}，须带 content 只删目标值）。
+// 空值拒绝删除，避免清空整个 RRset。同名存在 disabled 值导致 409 时，回退 PUT overwrite。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	old := record.ValueFromID()
 	if old == "" {
@@ -247,6 +250,7 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 }
 
 // GetRecords 查询 fulldomain 所属 zone 下指定类型的全部记录；空 recordType 返回全部类型。
+// 跳过 is_disabled 的值。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zone, err := c.findZone(ctx, fulldomain)
 	if err != nil {
