@@ -45,9 +45,17 @@ func defaultHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// TestClient_GetRecords 验证 GetRecords 解析与 zone 匹配。
+// TestClient_GetRecords 验证 GetRecords 解析与 zone 匹配，且列表请求不单独传 type。
 func TestClient_GetRecords(t *testing.T) {
-	client := newTestClient(t, defaultHandler)
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/rrset") && r.Method == http.MethodGet {
+			if r.URL.Query().Get("type") != "" && r.URL.Query().Get("name") == "" {
+				http.Error(w, "InvalidInput: type requires name", http.StatusBadRequest)
+				return
+			}
+		}
+		defaultHandler(w, r)
+	})
 	records, err := client.GetRecords(t.Context(), "www.example.com", "AAAA")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

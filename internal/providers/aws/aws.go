@@ -144,7 +144,8 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	if err != nil {
 		return nil, err
 	}
-	sets, err := c.listRRSets(ctx, zoneID, "", recordType)
+	// ListResourceRecordSets 禁止只传 type 不传 name；列出全量后在客户端按类型过滤。
+	sets, err := c.listRRSets(ctx, zoneID, "", "")
 	if err != nil {
 		if isNotFound(err) {
 			return nil, err
