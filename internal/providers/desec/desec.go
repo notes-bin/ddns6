@@ -249,38 +249,55 @@ func (c *Client) putRRSets(ctx context.Context, zone string, sets []rrset) error
 // 无 zoneHint/缓存命中时按 domainutil.ZoneCandidates 从长到短探测。
 // 有 zoneHint 或缓存命中时跳过 list domains 后缀探测。
 func (c *Client) findZone(ctx context.Context, fulldomain, zoneHint string) (zone, sub string, err error) {
-	root, sub := domainutil.SplitDomain(fulldomain, zoneHint)
-	if root == "" {
-		root = strings.TrimSuffix(fulldomain, ".")
-		sub = "@"
-	}
-	root = strings.ToLower(root)
-	if _, ok := c.zoneCache.Load(root); ok {
-		return root, sub, nil
+	fulldomain = strings.ToLower(strings.TrimSuffix(fulldomain, "."))
+	if zoneHint != "" {
+		root, sub := domainutil.SplitDomain(fulldomain, zoneHint)
+		root = strings.ToLower(root)
+		if _, ok := c.zoneCache.Load(root); ok {
+			return root, sub, nil
+		}
+		if err := c.cacheDomains(ctx); err != nil {
+			return "", "", err
+		}
+		if _, ok := c.zoneCache.Load(root); ok {
+			return root, sub, nil
+		}
+		return "", "", fmt.Errorf("desec zone not found for %s", fulldomain)
 	}
 
+	if zone, sub, ok := c.matchCachedZone(fulldomain); ok {
+		return zone, sub, nil
+	}
+	if err := c.cacheDomains(ctx); err != nil {
+		return "", "", err
+	}
+	if zone, sub, ok := c.matchCachedZone(fulldomain); ok {
+		return zone, sub, nil
+	}
+	return "", "", fmt.Errorf("desec zone not found for %s", fulldomain)
+}
+
+// cacheDomains 列出账户域名并写入 zoneCache。
+func (c *Client) cacheDomains(ctx context.Context) error {
 	domains, err := c.listDomains(ctx)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	for _, d := range domains {
 		c.zoneCache.Store(strings.ToLower(d.Name), struct{}{})
 	}
+	return nil
+}
 
-	if _, ok := c.zoneCache.Load(root); ok {
-		return root, sub, nil
-	}
-
+// matchCachedZone 按 ZoneCandidates 从长到短匹配已缓存的 deSEC zone。
+func (c *Client) matchCachedZone(fulldomain string) (zone, sub string, ok bool) {
 	for _, candidate := range domainutil.ZoneCandidates(fulldomain) {
-		if candidate == root {
-			continue
-		}
-		if _, ok := c.zoneCache.Load(candidate); ok {
+		if _, hit := c.zoneCache.Load(candidate); hit {
 			_, sub = domainutil.SplitDomain(fulldomain, candidate)
-			return candidate, sub, nil
+			return candidate, sub, true
 		}
 	}
-	return "", "", fmt.Errorf("desec zone not found for %s", fulldomain)
+	return "", "", false
 }
 
 // splitRecord 将 RecordInfo 拆分为 zone 与 deSEC subname。

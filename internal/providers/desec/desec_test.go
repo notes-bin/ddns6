@@ -142,6 +142,27 @@ func TestClient(t *testing.T) {
 	}
 }
 
+// TestFindZone_LongestMatch 验证账户同时有委派子域与父域时选择更长 zone。
+func TestFindZone_LongestMatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/domains/" || strings.HasSuffix(r.URL.Path, "/domains/") {
+			json.NewEncoder(w).Encode([]domainInfo{{Name: "example.com"}, {Name: "www.example.com"}})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	client := NewClient("test-token", WithBaseURL(server.URL+"/api/v1"))
+	zone, sub, err := client.findZone(t.Context(), "www.example.com", "")
+	if err != nil {
+		t.Fatalf("findZone failed: %v", err)
+	}
+	if zone != "www.example.com" || sub != "@" {
+		t.Fatalf("zone=%q sub=%q, want www.example.com/@", zone, sub)
+	}
+}
+
 // TestHTTPStatusError_Error 验证错误字符串包含状态码与正文。
 func TestHTTPStatusError_Error(t *testing.T) {
 	t.Parallel()
