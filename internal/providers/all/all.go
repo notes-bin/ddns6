@@ -26,6 +26,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/exoscale"
 	_ "github.com/notes-bin/ddns6/internal/providers/gandi"
 	_ "github.com/notes-bin/ddns6/internal/providers/gcloud"
+	_ "github.com/notes-bin/ddns6/internal/providers/gcore"
 	_ "github.com/notes-bin/ddns6/internal/providers/godaddy"
 	_ "github.com/notes-bin/ddns6/internal/providers/he"
 	_ "github.com/notes-bin/ddns6/internal/providers/hetzner"

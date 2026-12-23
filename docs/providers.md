@@ -18,7 +18,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 44 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 45 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -43,6 +43,7 @@
 | `exoscale` | `--api-key` `--secret-key` | `api_key` `secret_key` | 支持 | Exoscale - 需 --api-key 和 --secret-key |
 | `gandi` | `--token` | `token` | 支持 | Gandi LiveDNS - 需 --token |
 | `gcloud` | `--project` `--access-token` | `project` `access_token` | 支持 | Google Cloud DNS - 需 --project 和 --access-token |
+| `gcore` | `--api-key` | `api_key` | 支持 | Gcore Managed DNS - 需 --api-key |
 | `godaddy` | `--api-key` `--api-secret` | `api_key` `api_secret` | 支持 | GoDaddy DNS - 需 --api-key 和 --api-secret |
 | `he` | `--password` | `password` | 受限 | Hurricane Electric DNS (free DNS hosting) - 需 --password |
 | `hetzner` | `--token` | `token` | 支持 | Hetzner Cloud DNS - 需 --token |
