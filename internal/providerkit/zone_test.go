@@ -28,6 +28,39 @@ func TestResolveZone_LongestMatchDespiteParentCache(t *testing.T) {
 	}
 }
 
+// TestResolveZone_FQDNCacheHit 验证 FQDN 解析到父 zone 后，再次查询只重探更长候选。
+func TestResolveZone_FQDNCacheHit(t *testing.T) {
+	var cache sync.Map
+	lookups := 0
+	lookup := func(ctx context.Context, candidate string) (bool, error) {
+		lookups++
+		return candidate == "example.com", nil
+	}
+	z, err := ResolveZone(t.Context(), &cache, "www.example.com", lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z != "example.com" {
+		t.Fatalf("zone=%q", z)
+	}
+	first := lookups
+	if first != 2 {
+		t.Fatalf("首次应探测 www 与 example.com, lookups=%d", first)
+	}
+
+	lookups = 0
+	z, err = ResolveZone(t.Context(), &cache, "www.example.com", lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z != "example.com" {
+		t.Fatalf("cached zone=%q", z)
+	}
+	if lookups != 1 {
+		t.Fatalf("缓存命中后只应重探更长候选 www.example.com, lookups=%d", lookups)
+	}
+}
+
 func TestResolveZone_CacheHit(t *testing.T) {
 	var cache sync.Map
 	// 查询名与 zone 相同：候选仅自身，无更长项，可直接命中缓存

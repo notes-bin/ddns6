@@ -16,8 +16,8 @@ type ZoneLookup func(ctx context.Context, candidate string) (found bool, err err
 
 // ResolveZone 按最长后缀优先解析 zone，并写入 cache（key 为查询用的 FQDN/提示）。
 //
-// 缓存命中时仍会校验：若缓存值不是 name 的后缀，或存在更长的未试候选，则重新探测，
-// 避免短 zone（example.com）挡住委派子域（delegated.example.com）。
+// 缓存命中时仍会重探比缓存更长的候选，避免短 zone（example.com）挡住委派子域；
+// 更长候选均不存在时沿用缓存的父 zone，不再重复探测父后缀。
 func ResolveZone(ctx context.Context, cache *sync.Map, name string, lookup ZoneLookup) (string, error) {
 	candidates := domainutil.ZoneCandidates(name)
 	if len(candidates) == 0 {
@@ -25,10 +25,12 @@ func ResolveZone(ctx context.Context, cache *sync.Map, name string, lookup ZoneL
 	}
 	name = candidates[0] // ZoneCandidates 已小写去尾点；完整名在首位
 
+	cached := ""
 	if cache != nil {
 		if v, ok := cache.Load(name); ok {
 			if z, ok := v.(string); ok && z != "" && isSuffixZone(name, z) {
-				// 若存在比缓存更长的候选，必须重新探测（最长匹配）
+				cached = z
+				// 没有更长候选时，缓存已是最长匹配
 				if !hasLongerCandidate(candidates, z) {
 					return z, nil
 				}
@@ -37,6 +39,10 @@ func ResolveZone(ctx context.Context, cache *sync.Map, name string, lookup ZoneL
 	}
 
 	for _, c := range candidates {
+		if cached != "" && c == cached {
+			// 更长候选均不存在，沿用已缓存的父 zone
+			return cached, nil
+		}
 		found, err := lookup(ctx, c)
 		if err != nil {
 			return "", fmt.Errorf("zone lookup %q: %w", c, err)
@@ -47,6 +53,9 @@ func ResolveZone(ctx context.Context, cache *sync.Map, name string, lookup ZoneL
 			}
 			return c, nil
 		}
+	}
+	if cached != "" {
+		return cached, nil
 	}
 	return "", fmt.Errorf("zone not found for %q", name)
 }
