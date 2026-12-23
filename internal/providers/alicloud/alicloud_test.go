@@ -61,6 +61,11 @@ func TestDeleteRecord(t *testing.T) {
 // TestGetRecords 验证 DescribeDomainRecords 解析。
 func TestGetRecords(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("DomainName") == "test.example.com" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"Message":"InvalidDomainName.NoExist"}`))
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"RequestId": "test-request-id", "TotalCount": 1, "DomainRecords": {"Record": [{"RecordId": "123456", "Domain": "example.com", "RR": "test", "Type": "A", "Value": "192.168.1.1", "TTL": 600}]}}`))
 	}))
@@ -108,7 +113,15 @@ func TestGetDomainRecord(t *testing.T) {
 
 // TestGetRootDomain 验证根域名逐级探测逻辑。
 func TestGetRootDomain(t *testing.T) {
+	var probed []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("DomainName")
+		probed = append(probed, name)
+		if name != "example.com" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"Message":"InvalidDomainName.NoExist"}`))
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"RequestId": "test-request-id", "TotalCount": 1}`))
 	}))
@@ -116,9 +129,56 @@ func TestGetRootDomain(t *testing.T) {
 
 	client := NewClient("test-key", "test-secret", WithBaseURL(ts.URL))
 
-	_, _, err := client.getRootDomain(t.Context(), "test.example.com", "")
+	root, sub, err := client.getRootDomain(t.Context(), "test.example.com", "")
 	if err != nil {
 		t.Errorf("getRootDomain failed: %v", err)
+	}
+	if root != "example.com" || sub != "test" {
+		t.Errorf("got root=%q sub=%q, want example.com/test (probed %v)", root, sub, probed)
+	}
+	if len(probed) == 0 || probed[0] != "test.example.com" {
+		t.Errorf("应先探测最长候选, probed=%v", probed)
+	}
+}
+
+// TestGetRootDomain_LongestMatch 验证委派子域存在时优先于父域。
+func TestGetRootDomain_LongestMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("DomainName")
+		if name == "test.example.com" || name == "example.com" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"RequestId": "test-request-id", "TotalCount": 0}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"Message":"InvalidDomainName.NoExist"}`))
+	}))
+	defer ts.Close()
+
+	root, sub, err := NewClient("test-key", "test-secret", WithBaseURL(ts.URL)).getRootDomain(t.Context(), "test.example.com", "")
+	if err != nil {
+		t.Fatalf("getRootDomain failed: %v", err)
+	}
+	if root != "test.example.com" || sub != "@" {
+		t.Fatalf("got root=%q sub=%q, want delegated zone", root, sub)
+	}
+}
+
+// TestMakeV1Request_MissingDomainIncludesBody 验证 V1 非 200 错误包含响应正文，便于识别域名缺失。
+func TestMakeV1Request_MissingDomainIncludesBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"Code":"InvalidDomainName.NoExist","Message":"InvalidDomainName.NoExist"}`))
+	}))
+	defer ts.Close()
+
+	client := NewClient("test-key", "test-secret", WithBaseURL(ts.URL), WithSignVersion("v1"))
+	_, err := client.makeV1Request(t.Context(), map[string]string{"Action": "DescribeDomainRecords", "DomainName": "missing.example"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !isAliyunDomainMissing(err) {
+		t.Fatalf("error should match missing domain: %v", err)
 	}
 }
 

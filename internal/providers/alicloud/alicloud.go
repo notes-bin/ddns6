@@ -239,21 +239,19 @@ func (c *Client) getDomainRecord(ctx context.Context, fulldomain, recordID strin
 }
 
 // getRootDomain 逐级探测账户内根域名，返回根域名与主机记录（RR）。
-// 有 zoneHint 时直接拆分；否则自长到短调用 DescribeDomainRecords 探测（非 ZoneCandidates）。
+// 有 zoneHint 时直接拆分；否则按 ZoneCandidates 从长到短调用 DescribeDomainRecords。
 func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (string, string, error) {
 	if zoneHint != "" {
 		root, sub := domainutil.SplitDomain(domain, zoneHint)
 		return root, sub, nil
 	}
 
-	parts := strings.Split(domain, ".")
-	for i := range len(parts) - 1 {
-		h := strings.Join(parts[i+1:], ".")
-		slog.Debug("probing Alibaba root domain", "module", "alicloud", "domain", h)
+	for _, candidate := range domainutil.ZoneCandidates(domain) {
+		slog.Debug("probing Alibaba root domain", "module", "alicloud", "domain", candidate)
 
 		params := map[string]string{
 			"Action":     "DescribeDomainRecords",
-			"DomainName": h,
+			"DomainName": candidate,
 		}
 
 		_, err := c.makeRequest(ctx, params)
@@ -265,9 +263,9 @@ func (c *Client) getRootDomain(ctx context.Context, domain, zoneHint string) (st
 		}
 
 		// 请求成功即表示该域名在账户中（含 TotalCount==0 的空 zone）
-		subDomain := strings.Join(parts[:i+1], ".")
-		slog.Info("Alibaba root domain found", "module", "alicloud", "root", h, "subdomain", subDomain)
-		return h, subDomain, nil
+		_, subDomain := domainutil.SplitDomain(domain, candidate)
+		slog.Info("Alibaba root domain found", "module", "alicloud", "root", candidate, "subdomain", subDomain)
+		return candidate, subDomain, nil
 	}
 
 	// 兜底：完整域名即为根域名，使用 @ 表示记录主机名
@@ -341,16 +339,16 @@ func (c *Client) makeV1Request(ctx context.Context, params map[string]string) ([
 
 	slog.Debug("Alibaba Cloud API response", "module", "alicloud", "action", action, "status", resp.StatusCode)
 
-	if resp.StatusCode != http.StatusOK {
-		slog.Debug("Alibaba Cloud API returned non-200 status",
-			"module", "alicloud",
-			"action", action, "status", resp.StatusCode)
-		return nil, fmt.Errorf("api request failed with status %d", resp.StatusCode)
-	}
-
 	body, err := httputil.ReadBody(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		slog.Debug("Alibaba Cloud API returned non-200 status",
+			"module", "alicloud",
+			"action", action, "status", resp.StatusCode, "body", truncateString(string(body), 200))
+		return nil, fmt.Errorf("api request failed with status %d, body: %s", resp.StatusCode, truncateString(string(body), 200))
 	}
 
 	var apiError struct {
