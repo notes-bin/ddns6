@@ -75,12 +75,13 @@ type apiStatus struct {
 }
 
 // record 为列表接口返回的单条记录。
+// 经典 API 的 id 为字符串，json.Number 同时兼容数字形态。
 type record struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Type  string `json:"type"`
-	Value string `json:"value"`
-	TTL   string `json:"ttl"`
+	ID    json.Number `json:"id"`
+	Name  string      `json:"name"`
+	Type  string      `json:"type"`
+	Value string      `json:"value"`
+	TTL   string      `json:"ttl"`
 }
 
 // recordListResponse 为 Record.List 响应。
@@ -93,7 +94,7 @@ type recordListResponse struct {
 type recordResponse struct {
 	Status apiStatus `json:"status"`
 	Record struct {
-		ID int `json:"id"`
+		ID json.Number `json:"id"`
 	} `json:"record"`
 }
 
@@ -170,9 +171,10 @@ func (c *Client) DeleteRecord(ctx context.Context, info ddns.RecordInfo) error {
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	domain := strings.ToLower(strings.TrimSuffix(fulldomain, "."))
 	params := url.Values{
-		"login_token": {c.loginToken},
-		"format":      {"json"},
-		"domain":      {domain},
+		"login_token":    {c.loginToken},
+		"format":         {"json"},
+		"error_on_empty": {"no"},
+		"domain":         {domain},
 	}
 	if recordType != "" {
 		params.Set("record_type", recordType)
@@ -187,6 +189,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		var resp recordListResponse
 		if err := c.post(ctx, "/Record.List", pageParams, &resp); err != nil {
 			return nil, err
+		}
+		// code 10：Empty result；视为空列表
+		if resp.Status.Code == "10" {
+			break
 		}
 		if resp.Status.Code != "1" {
 			return nil, fmt.Errorf("dnspod intl api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
@@ -207,7 +213,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			name = r.Name + "." + domain
 		}
 		result = append(result, ddns.RecordInfo{
-			ID:    strconv.Itoa(r.ID),
+			ID:    r.ID.String(),
 			Name:  name,
 			Zone:  domain,
 			Type:  r.Type,

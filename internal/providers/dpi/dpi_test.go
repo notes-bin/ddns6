@@ -32,10 +32,7 @@ func TestClient_GetRecords(t *testing.T) {
 		if !strings.HasSuffix(r.URL.Path, "/Record.List") {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		json.NewEncoder(w).Encode(recordListResponse{
-			Status:  apiStatus{Code: "1", Message: "success"},
-			Records: []record{{ID: 1, Name: "www", Type: "AAAA", Value: "2001:db8::1", TTL: "600"}},
-		})
+		_, _ = w.Write([]byte(`{"status":{"code":"1","message":"success"},"records":[{"id":"1","name":"www","type":"AAAA","value":"2001:db8::1","ttl":"600"}]}`))
 	})
 	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 	if err != nil {
@@ -55,10 +52,7 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 		if r.PostFormValue("sub_domain") != "" {
 			t.Errorf("sub_domain should be empty, got %q", r.PostFormValue("sub_domain"))
 		}
-		json.NewEncoder(w).Encode(recordListResponse{
-			Status:  apiStatus{Code: "1", Message: "success"},
-			Records: []record{{ID: 2, Name: "@", Type: "AAAA", Value: "2001:db8::9", TTL: "600"}},
-		})
+		_, _ = w.Write([]byte(`{"status":{"code":"1","message":"success"},"records":[{"id":"2","name":"@","type":"AAAA","value":"2001:db8::9","ttl":"600"}]}`))
 	})
 	records, err := client.GetRecords(t.Context(), "example.co.uk", "AAAA")
 	if err != nil {
@@ -136,6 +130,23 @@ func TestClient_ApiError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "domain banned") {
 		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+// TestClient_GetRecords_EmptyCode10 验证 code 10（Empty result）视为空列表。
+func TestClient_GetRecords_EmptyCode10(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("error_on_empty") != "no" {
+			t.Errorf("error_on_empty = %q, want no", r.PostFormValue("error_on_empty"))
+		}
+		_, _ = w.Write([]byte(`{"status":{"code":"10","message":"Empty result"},"records":[]}`))
+	})
+	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("expected empty records, got %+v", records)
 	}
 }
 
