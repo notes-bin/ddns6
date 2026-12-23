@@ -107,11 +107,32 @@ func TestClient_GetRecords(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("expected 2 AAAA records, got %+v", records)
 	}
-	if r := records[0]; r.ID != "a1" || r.Name != "www.example.com" || r.Zone != "example.com" || r.Type != "AAAA" || r.Value != "2001:db8::1" || r.TTL != 600 {
+	if r := records[0]; r.ID != "a1|2001:db8::1" || r.Name != "www.example.com" || r.Zone != "example.com" || r.Type != "AAAA" || r.Value != "2001:db8::1" || r.TTL != 600 {
 		t.Errorf("unexpected record[0]: %+v", r)
 	}
-	if records[1].Name != "example.com" || records[1].Value != "2001:db8::3" {
+	if records[1].ID != "a3|2001:db8::3" || records[1].Name != "example.com" || records[1].Value != "2001:db8::3" {
 		t.Errorf("unexpected apex record: %+v", records[1])
+	}
+}
+
+// TestClient_GetRecords_MultiIP 验证同一 AAAA 记录的多个 IP 展开为多条 RecordInfo。
+func TestClient_GetRecords_MultiIP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"a1","type":"aaaa","name":"www","value":[{"ip":"2001:db8::1"},{"ip":"2001:db8::2"}],"ttl":600}
+		],"meta":{"current_page":1,"last_page":1}}`))
+	}))
+	defer server.Close()
+
+	records, err := NewClient("test-token", WithBaseURL(server.URL)).GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %+v", records)
+	}
+	if records[0].ID != "a1|2001:db8::1" || records[1].ID != "a1|2001:db8::2" {
+		t.Fatalf("unexpected IDs: %+v", records)
 	}
 }
 
@@ -205,6 +226,37 @@ func TestClient_ModifyRecord(t *testing.T) {
 	}
 }
 
+// TestClient_ModifyRecord_KeepsSiblingIP 验证复合 ID 只替换对应 IP，PUT 保留兄弟地址。
+func TestClient_ModifyRecord_KeepsSiblingIP(t *testing.T) {
+	var gotBody recordBody
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/example.com/dns-records/rec-1":
+			_, _ = w.Write([]byte(`{"data":{"id":"rec-1","type":"aaaa","name":"www","value":[{"ip":"2001:db8::1"},{"ip":"2001:db8::9"}],"ttl":600}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/example.com/dns-records/rec-1":
+			raw, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(raw, &gotBody); err != nil {
+				t.Fatalf("unmarshal body: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"rec-1"}}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	err := NewClient("test-token", WithBaseURL(server.URL)).ModifyRecord(t.Context(), ddns.RecordInfo{
+		ID: "rec-1|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::2", TTL: 600,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(gotBody.Value) != 2 || gotBody.Value[0].IP != "2001:db8::2" || gotBody.Value[1].IP != "2001:db8::9" {
+		t.Fatalf("unexpected PUT value: %+v", gotBody.Value)
+	}
+}
+
 // TestClient_ModifyRecord_EmptyID 验证缺少记录 ID 时直接报错。
 func TestClient_ModifyRecord_EmptyID(t *testing.T) {
 	client := NewClient("test-token", WithBaseURL("http://127.0.0.1:0"))
@@ -228,6 +280,44 @@ func TestClient_DeleteRecord(t *testing.T) {
 	err := client.DeleteRecord(t.Context(), ddns.RecordInfo{ID: "rec-1", Name: "www.example.com", Zone: "example.com"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestClient_DeleteRecord_KeepsSiblingIP 验证复合 ID 删除其中一个 IP 时 PUT 剩余地址。
+func TestClient_DeleteRecord_KeepsSiblingIP(t *testing.T) {
+	var gotBody recordBody
+	var deleted bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/example.com/dns-records/rec-1":
+			_, _ = w.Write([]byte(`{"data":{"id":"rec-1","type":"aaaa","name":"www","value":[{"ip":"2001:db8::1"},{"ip":"2001:db8::9"}],"ttl":600}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/example.com/dns-records/rec-1":
+			raw, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(raw, &gotBody); err != nil {
+				t.Fatalf("unmarshal body: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"rec-1"}}`))
+		case r.Method == http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	err := NewClient("test-token", WithBaseURL(server.URL)).DeleteRecord(t.Context(), ddns.RecordInfo{
+		ID: "rec-1|2001:db8::1", Name: "www.example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if deleted {
+		t.Fatal("should PUT remaining IPs instead of DELETE")
+	}
+	if len(gotBody.Value) != 1 || gotBody.Value[0].IP != "2001:db8::9" {
+		t.Fatalf("unexpected remaining value: %+v", gotBody.Value)
 	}
 }
 

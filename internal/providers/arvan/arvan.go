@@ -11,6 +11,7 @@ package arvan
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -41,6 +43,7 @@ type Client struct {
 	authorization string // 已规范化的 Authorization 头值
 	baseURL       string
 	httpClient    *http.Client
+	mu            sync.Mutex // 串行化 A/AAAA 读改写，避免并发覆盖 IP 数组
 }
 
 // Option 客户端配置选项。
@@ -140,10 +143,15 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 修改 DNS 记录（PUT 完整记录体）。
+// ModifyRecord 修改 DNS 记录。
+// A/AAAA 且 ID 为 "apiID|oldIP" 时读改写 value 数组，避免覆盖同名兄弟地址。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("arvan: record id is required to modify a record")
+	}
+	apiID, oldValue, composite := splitRecordID(record.ID)
+	if composite && isAddrType(record.Type) {
+		return c.rewriteAddrRecord(ctx, record, apiID, oldValue, false)
 	}
 	domain, sub := domainutil.SplitDomain(record.Name, record.Zone)
 	body, err := marshalRecord(record, sub)
@@ -151,27 +159,103 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 		return err
 	}
 
-	slog.Debug("modifying Arvan DNS record", "module", "arvan", "domain", domain, "record_id", record.ID)
-	if _, err := c.doRequest(ctx, http.MethodPut, recordPath(domain, record.ID), nil, body); err != nil {
+	slog.Debug("modifying Arvan DNS record", "module", "arvan", "domain", domain, "record_id", apiID)
+	if _, err := c.doRequest(ctx, http.MethodPut, recordPath(domain, apiID), nil, body); err != nil {
 		return err
 	}
-	slog.Info("Arvan DNS record modified successfully", "module", "arvan", "domain", domain, "record_id", record.ID, "ipv6", record.Value)
+	slog.Info("Arvan DNS record modified successfully", "module", "arvan", "domain", domain, "record_id", apiID, "ipv6", record.Value)
 	return nil
 }
 
 // DeleteRecord 删除 DNS 记录。
+// A/AAAA 复合 ID 时只从 value 数组去掉对应 IP；数组空了才 DELETE 整条记录。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("arvan: record id is required to delete a record")
 	}
+	apiID, oldValue, composite := splitRecordID(record.ID)
+	if composite && (record.Type == "" || isAddrType(record.Type)) {
+		return c.rewriteAddrRecord(ctx, record, apiID, oldValue, true)
+	}
 	domain, _ := domainutil.SplitDomain(record.Name, record.Zone)
 
-	slog.Debug("deleting Arvan DNS record", "module", "arvan", "domain", domain, "record_id", record.ID)
-	if _, err := c.doRequest(ctx, http.MethodDelete, recordPath(domain, record.ID), nil, nil); err != nil {
+	slog.Debug("deleting Arvan DNS record", "module", "arvan", "domain", domain, "record_id", apiID)
+	if _, err := c.doRequest(ctx, http.MethodDelete, recordPath(domain, apiID), nil, nil); err != nil {
 		return err
 	}
-	slog.Info("Arvan DNS record deleted successfully", "module", "arvan", "domain", domain, "record_id", record.ID)
+	slog.Info("Arvan DNS record deleted successfully", "module", "arvan", "domain", domain, "record_id", apiID)
 	return nil
+}
+
+// rewriteAddrRecord 对 A/AAAA 记录做读改写：替换或删除 oldValue。
+func (c *Client) rewriteAddrRecord(ctx context.Context, record ddns.RecordInfo, apiID, oldValue string, deleting bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	domain, sub := domainutil.SplitDomain(record.Name, record.Zone)
+	current, err := c.getRecord(ctx, domain, apiID)
+	if err != nil {
+		return err
+	}
+	ips, err := parseAAAAValues(current.Value)
+	if err != nil {
+		return err
+	}
+	next := make([]recordValue, 0, len(ips))
+	replaced := false
+	for _, ip := range ips {
+		if ip == oldValue && !replaced {
+			replaced = true
+			if !deleting {
+				next = append(next, recordValue{IP: record.Value})
+			}
+			continue
+		}
+		if !deleting && ip == record.Value {
+			continue
+		}
+		next = append(next, recordValue{IP: ip})
+	}
+	if !replaced && !deleting {
+		next = append(next, recordValue{IP: record.Value})
+	}
+	if deleting && len(next) == 0 {
+		_, err := c.doRequest(ctx, http.MethodDelete, recordPath(domain, apiID), nil, nil)
+		return err
+	}
+	body, err := json.Marshal(recordBody{
+		Type:  strings.ToLower(cmp.Or(record.Type, current.Type)),
+		Name:  sub,
+		Value: next,
+		TTL:   normalizeTTL(record.TTL),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to marshal record: %w", err)
+	}
+	_, err = c.doRequest(ctx, http.MethodPut, recordPath(domain, apiID), nil, body)
+	return err
+}
+
+// getRecord 读取单条 DNS 记录。
+func (c *Client) getRecord(ctx context.Context, domain, id string) (*dnsRecord, error) {
+	body, err := c.doRequest(ctx, http.MethodGet, recordPath(domain, id), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var wrapped struct {
+		Data dnsRecord `json:"data"`
+	}
+	if err := json.Unmarshal(body, &wrapped); err != nil {
+		return nil, fmt.Errorf("failed to decode record: %w", err)
+	}
+	if wrapped.Data.ID == "" {
+		var rec dnsRecord
+		if err := json.Unmarshal(body, &rec); err != nil {
+			return nil, fmt.Errorf("failed to decode record: %w", err)
+		}
+		return &rec, nil
+	}
+	return &wrapped.Data, nil
 }
 
 // GetRecords 查询 domain 下指定类型的记录（自动翻页）；空 recordType 返回全部类型。
@@ -207,20 +291,39 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if recordType != "" && !strings.EqualFold(r.Type, recordType) {
 			continue
 		}
+		name := domain
+		if r.Name != "@" && r.Name != "" {
+			name = r.Name + "." + domain
+		}
+		upperType := strings.ToUpper(r.Type)
+		if isAddrType(r.Type) {
+			ips, err := parseAAAAValues(r.Value)
+			if err != nil {
+				slog.Warn("skipping Arvan record with undecodable value", "module", "arvan", "id", r.ID, "type", r.Type, "error", err)
+				continue
+			}
+			for _, ip := range ips {
+				result = append(result, ddns.RecordInfo{
+					ID:    r.ID + "|" + ip,
+					Name:  name,
+					Zone:  domain,
+					Type:  upperType,
+					Value: ip,
+					TTL:   r.TTL,
+				})
+			}
+			continue
+		}
 		value, err := parseRecordValue(r.Type, r.Value)
 		if err != nil {
 			slog.Warn("skipping Arvan record with undecodable value", "module", "arvan", "id", r.ID, "type", r.Type, "error", err)
 			continue
 		}
-		name := domain
-		if r.Name != "@" && r.Name != "" {
-			name = r.Name + "." + domain
-		}
 		result = append(result, ddns.RecordInfo{
 			ID:    r.ID,
 			Name:  name,
 			Zone:  domain,
-			Type:  strings.ToUpper(r.Type),
+			Type:  upperType,
 			Value: value,
 			TTL:   r.TTL,
 		})
@@ -298,22 +401,60 @@ func parseRecordValue(recordType string, raw json.RawMessage) (string, error) {
 }
 
 // parseAAAAValue 解析 A/AAAA 的 value：规范为 [{ip}]，并兼容历史单对象 {"ip":...}。
+// 多 IP 时返回第一个地址，完整列表见 parseAAAAValues。
 func parseAAAAValue(raw json.RawMessage) (string, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+	ips, err := parseAAAAValues(raw)
+	if err != nil {
+		return "", err
+	}
+	if len(ips) == 0 {
 		return "", nil
+	}
+	return ips[0], nil
+}
+
+// parseAAAAValues 展开 A/AAAA value 数组中的全部 IP。
+func parseAAAAValues(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
 	}
 	var arr []recordValue
 	if err := json.Unmarshal(raw, &arr); err == nil {
-		if len(arr) == 0 {
-			return "", nil
+		out := make([]string, 0, len(arr))
+		for _, v := range arr {
+			if v.IP != "" {
+				out = append(out, v.IP)
+			}
 		}
-		return arr[0].IP, nil
+		return out, nil
 	}
 	var obj recordValue
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return "", fmt.Errorf("decode aaaa value: %w", err)
+		return nil, fmt.Errorf("decode aaaa value: %w", err)
 	}
-	return obj.IP, nil
+	if obj.IP == "" {
+		return nil, nil
+	}
+	return []string{obj.IP}, nil
+}
+
+// splitRecordID 拆分 GetRecords 生成的复合 ID（apiID|value）。
+func splitRecordID(id string) (apiID, value string, composite bool) {
+	apiID, value, composite = strings.CutLast(id, "|")
+	if !composite {
+		return id, "", false
+	}
+	return apiID, value, true
+}
+
+// isAddrType 判断是否为 A/AAAA（大小写不敏感）。
+func isAddrType(recordType string) bool {
+	switch strings.ToLower(recordType) {
+	case "a", "aaaa":
+		return true
+	default:
+		return false
+	}
 }
 
 // marshalRecord 构造创建/更新请求体；sub 为 "@" 时 name 保持 "@"；type 统一小写。
