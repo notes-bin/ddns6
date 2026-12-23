@@ -10,6 +10,7 @@ import (
 
 	"github.com/notes-bin/ddns6/internal/config"
 	"github.com/notes-bin/ddns6/internal/ddns"
+	"github.com/notes-bin/ddns6/internal/metrics"
 	"github.com/notes-bin/ddns6/internal/providerreg"
 )
 
@@ -87,6 +88,9 @@ var checkCmd = &cobra.Command{
 			if missingAuth {
 				return fmt.Errorf("required auth flags are missing")
 			}
+			if err := validateCheckMetricsAddr(cmd, ""); err != nil {
+				return err
+			}
 
 			fmt.Println("\n--- API Connectivity Test ---")
 			domains, providerClient, err := runProviderFromCmd(cmd, desc)
@@ -146,6 +150,7 @@ func checkFromConfig(ctx context.Context, cmd *cobra.Command, cfg *config.Config
 			}
 		}
 	}
+	domainName = strings.TrimSpace(domainName)
 	if domainName != "" {
 		fmt.Printf("domain: %s\n", domainName)
 	} else {
@@ -174,6 +179,10 @@ func checkFromConfig(ctx context.Context, cmd *cobra.Command, cfg *config.Config
 	fmt.Printf("interval: %s\n", interval)
 	fmt.Printf("interface: %s\n", cfg.Interface)
 	fmt.Printf("ttl: %d\n", ttl)
+	if err := validateCheckMetricsAddr(cmd, cfg.MetricsAddr); err != nil {
+		fmt.Printf("metrics_addr: invalid (%v)\n", err)
+		return err
+	}
 
 	desc, ok := providerreg.Lookup(cfg.Provider)
 	if !ok {
@@ -205,5 +214,24 @@ func checkFromConfig(ctx context.Context, cmd *cobra.Command, cfg *config.Config
 	}
 
 	fmt.Printf("API connection successful (found %d AAAA records)\n", len(records))
+	return nil
+}
+
+// validateCheckMetricsAddr 在 check 阶段复用 run 的 loopback 校验；地址为空表示未启用。
+func validateCheckMetricsAddr(cmd *cobra.Command, cfgAddr string) error {
+	metricsAddr := strings.TrimSpace(cfgAddr)
+	if cmd != nil && cmd.Flags().Changed("metrics-addr") {
+		if v, err := cmd.Flags().GetString("metrics-addr"); err == nil {
+			metricsAddr = strings.TrimSpace(v)
+		}
+	} else if metricsAddr == "" && cmd != nil {
+		metricsAddr = strings.TrimSpace(getString(cmd, "metrics-addr"))
+	}
+	if metricsAddr == "" {
+		return nil
+	}
+	if err := metrics.ValidateListenAddr(metricsAddr); err != nil {
+		return fmt.Errorf("invalid metrics addr: %w", err)
+	}
 	return nil
 }

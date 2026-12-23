@@ -381,6 +381,26 @@ func TestCheckFromConfig(t *testing.T) {
 	}
 }
 
+// TestCheckFromConfig_InvalidMetricsAddr 验证非 loopback metrics 地址在探测前失败。
+func TestCheckFromConfig_InvalidMetricsAddr(t *testing.T) {
+	cfg := &config.Config{
+		Provider:    "cloudflare",
+		Domain:      "example.com",
+		Subdomains:  []string{"www"},
+		Auth:        map[string]string{"api_token": "fake-token-for-test"},
+		MetricsAddr: "0.0.0.0:9090",
+	}
+	var gotErr error
+	out := captureStdout(t, func() {
+		gotErr = checkFromConfig(t.Context(), nil, cfg)
+	})
+	requireContains(t, out, "metrics_addr: invalid")
+	if gotErr == nil {
+		t.Fatal("非法 metrics_addr 应失败")
+	}
+	requireErrContains(t, gotErr, "metrics addr")
+}
+
 // TestCheckFromConfig_APIPath 验证完整校验路径会发起 API（假凭据应返回错误）。
 func TestCheckFromConfig_APIPath(t *testing.T) {
 
