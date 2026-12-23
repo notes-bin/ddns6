@@ -23,6 +23,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/dpi"
 	_ "github.com/notes-bin/ddns6/internal/providers/dreamhost"
 	_ "github.com/notes-bin/ddns6/internal/providers/duckdns"
+	_ "github.com/notes-bin/ddns6/internal/providers/dynu"
 	_ "github.com/notes-bin/ddns6/internal/providers/dynv6"
 	_ "github.com/notes-bin/ddns6/internal/providers/exoscale"
 	_ "github.com/notes-bin/ddns6/internal/providers/gandi"
