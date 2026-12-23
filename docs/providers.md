@@ -259,36 +259,94 @@ ddns6 run infomaniak --domain example.com --subdomain www --token YOUR_INFOMANIA
 
 Token 需具备 domain/dns 读写范围。apex 记录的 `source` 为空字符串；`--domain` / `domain` 应填写真实 DNS zone。
 
-### 本批新增运营商（配置摘录）
+### Hostinger（hostinger）
 
 ```yaml
-# hostinger
-provider: hostinger
+provider: "hostinger"
 auth:
   token: "YOUR_HOSTINGER_TOKEN"
+domain: "example.com"
+subdomains:
+  - "www"
+```
 
-# gcore（API Key 可带或不带 apikey 前缀）
-provider: gcore
+```bash
+ddns6 run hostinger --domain example.com --subdomain www --token YOUR_HOSTINGER_TOKEN
+```
+
+Token 作为 `Authorization: Bearer`。记录按 RRset 管理；修改/删除须带当前值。同名存在禁用值时官方 PATCH/DELETE 返回 409，客户端会回退 PUT overwrite 并保留禁用标志。
+
+### Gcore（gcore）
+
+```yaml
+provider: "gcore"
 auth:
   api_key: "YOUR_GCORE_API_KEY"
+domain: "example.com"
+subdomains:
+  - "www"
+```
 
-# spaceship
-provider: spaceship
+```bash
+ddns6 run gcore --domain example.com --subdomain www --api-key YOUR_GCORE_API_KEY
+```
+
+API Key 作为 `Authorization: apikey …`；配置中可带或不带 `apikey` 前缀。记录按 RRset 读改写，保留同名其它值与 GeoDNS（pickers / meta）。禁用记录不会出现在 `GetRecords` 中。
+
+### Spaceship（spaceship）
+
+```yaml
+provider: "spaceship"
 auth:
   api_key: "YOUR_SPACESHIP_API_KEY"
   api_secret: "YOUR_SPACESHIP_API_SECRET"
+domain: "example.com"
+subdomains:
+  - "www"
+```
 
-# domeneshop（HTTP Basic：token / secret）
-provider: domeneshop
+```bash
+ddns6 run spaceship --domain example.com --subdomain www \
+  --api-key YOUR_SPACESHIP_API_KEY --api-secret YOUR_SPACESHIP_API_SECRET
+```
+
+认证头为 `X-API-Key` 与 `X-API-Secret`。官方 PUT 不会替换不同 IP 的同名记录，修改时先写入新值再删除旧值。TTL 限制在 60..3600 秒。
+
+### Domeneshop（domeneshop）
+
+```yaml
+provider: "domeneshop"
 auth:
   token: "YOUR_DOMENESHOP_TOKEN"
   secret: "YOUR_DOMENESHOP_SECRET"
+domain: "example.com"
+subdomains:
+  - "www"
+```
 
-# dynu（请求头 API-Key）
-provider: dynu
+```bash
+ddns6 run domeneshop --domain example.com --subdomain www \
+  --token YOUR_DOMENESHOP_TOKEN --secret YOUR_DOMENESHOP_SECRET
+```
+
+HTTP Basic：`token` 作用户名，`secret` 作密码。zone 通过账户域名列表按最长后缀匹配。TTL 须为 60 的倍数，范围 60..604800。
+
+### Dynu（dynu）
+
+```yaml
+provider: "dynu"
 auth:
   api_key: "YOUR_DYNU_API_KEY"
+domain: "example.com"
+subdomains:
+  - "www"
 ```
+
+```bash
+ddns6 run dynu --domain example.com --subdomain www --api-key YOUR_DYNU_API_KEY
+```
+
+请求头 `API-Key`。zone 经 `GET /dns/getroot/{hostname}` 解析。更新须提交完整记录体；部分错误以 HTTP 200 加 `body.statusCode` 返回。
 
 ## 注意事项
 
@@ -314,4 +372,4 @@ Azure DNS 须同时提供四个字段：`subscription_id`、`tenant_id`、`clien
 编排层对同一根域名只查询一次；各运营商实现应返回该 zone 下指定类型的记录列表，由客户端按子域名匹配。Zone 探测应优先最长匹配，且勿在鉴权失败时伪装成「zone not found」。
 
 **分页与多值**  
-对仅提供列表分页的 API（如 Scaleway），实现须翻页拉全；对 rrset/整组覆盖型 API（如 Gandi），同名同类型多值在 DDNS 场景下通常被收敛为单条 AAAA。
+对仅提供列表分页的 API（如 Scaleway、Gcore、Spaceship），实现须翻页拉全；对 rrset/整组覆盖型 API（如 Gandi、Hostinger、Gcore），同名同类型多值须按目标值增删，避免误删兄弟记录。
