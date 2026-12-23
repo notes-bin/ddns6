@@ -5,8 +5,10 @@
 //
 // zone 经 GET /dns/records/{domain}?take=1&skip=0 按 ZoneCandidates 探测；仅 404 试下一候选。
 // 列表须带 take（1..500）与 skip 分页。PUT 保存记录（A/AAAA 用 address）；
-// DELETE 按 type+name+address 删除。Modify 先 PUT 新值再 DELETE 旧值。
-// TTL 限制在 API 允许的 60..3600 秒。
+// DELETE 按 type+name+address 删除。RecordInfo.ID 编码为 "相对名|类型|值"。
+//
+// 官方 PUT 不会替换不同 IP 的同名记录，Modify 先 PUT 新值再 DELETE 旧值。
+// 写路径加锁，避免先增后删与并发交错。TTL 限制在 API 允许的 60..3600 秒。
 //
 // 构造：NewClient(apiKey, apiSecret, opts…)。
 package spaceship
@@ -50,7 +52,7 @@ type Client struct {
 	apiSecret  string
 	baseURL    string
 	httpClient *http.Client
-	zoneCache  sync.Map
+	zoneCache  sync.Map   // 查询域名 -> 已探测到的 zone
 	mu         sync.Mutex // 串行化先增后删，避免并发交错
 }
 
@@ -125,7 +127,7 @@ func isNotFound(err error) bool {
 	return ok && he.status == http.StatusNotFound
 }
 
-// AddRecord 添加 DNS 记录（PUT /dns/records/{domain}）。
+// AddRecord 添加 DNS 记录（PUT /dns/records/{domain}）。写路径持有互斥锁。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -150,7 +152,7 @@ func (c *Client) addRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 先写入新值再删除旧值。
+// ModifyRecord 先写入新值再删除旧值，降低解析中断窗口。旧值取自 RecordInfo.ID。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	oldVal := record.ValueFromID()
 	if oldVal == "" {
@@ -169,7 +171,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// DeleteRecord 按 type+name+内容删除 DNS 记录。
+// DeleteRecord 按 type+name+内容删除 DNS 记录；值可取自 Record.Value 或 ID。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
