@@ -12,6 +12,7 @@ import (
 	"github.com/notes-bin/ddns6/internal/ddns"
 )
 
+// newTestServer 校验 Authorization: apikey 并将请求交给 handle。
 func newTestServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, body []byte)) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +27,7 @@ func newTestServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Requ
 	}))
 }
 
+// newClient 创建指向测试服务的客户端。
 func newClient(srv *httptest.Server) *Client {
 	return NewClient("test-key", WithBaseURL(srv.URL))
 }
@@ -188,6 +190,7 @@ func TestClient_AddModifyDelete(t *testing.T) {
 	}
 }
 
+// recordValues 取出 RRset 中各条记录的 content。
 func recordValues(recs []resourceRecord) []string {
 	out := make([]string, 0, len(recs))
 	for _, rec := range recs {
@@ -196,6 +199,7 @@ func recordValues(recs []resourceRecord) []string {
 	return out
 }
 
+// containsAll 判断 values 是否包含全部 want。
 func containsAll(values []string, want ...string) bool {
 	for _, w := range want {
 		if !slices.Contains(values, w) {

@@ -5,8 +5,12 @@
 //
 // zone 经 GET /zones/{name} 按 ZoneCandidates 探测；仅 404 试下一候选。
 // 记录以 RRset 管理：列表 GET /zones/{zone}/rrsets（offset/limit 分页）；
-// 创建 POST、更新 PUT、删除 DELETE 路径为 /zones/{zone}/{fqdn}/{type}。
-// rrset 名为 FQDN（无尾点）。Modify 读改写以保留同名其它值、disabled 记录、pickers 与 meta。
+// 创建 POST、更新 PUT、删除 DELETE，路径为 /zones/{zone}/{fqdn}/{type}。
+// rrset 名为 FQDN（无尾点）。RecordInfo.ID 编码为 "FQDN|类型|值"。
+//
+// Modify 读改写以保留同名其它值、disabled 记录、pickers 与 meta。
+// GetRecords 跳过 enabled=false。Add 遇到同值 disabled 则重新启用。
+// 写路径加锁，避免并发读改写覆盖。
 //
 // 构造：NewClient(apiKey, opts…)。
 package gcore
@@ -143,6 +147,7 @@ func isNotFound(err error) bool {
 }
 
 // AddRecord 向 RRset 追加一条记录；RRset 不存在则创建。已存在相同启用值则跳过。
+// 同值曾被禁用则重新启用。写路径持有互斥锁。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zone, name, err := c.resolve(ctx, record.Name, record.Zone)
 	if err != nil {
@@ -179,7 +184,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 将 RRset 中的旧值替换为新值，保留其它同名记录。
+// ModifyRecord 将 RRset 中的旧值替换为新值，保留其它同名记录、disabled 值、pickers 与 meta。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	zone, name, err := c.resolve(ctx, record.Name, record.Zone)
 	if err != nil {
@@ -243,6 +248,7 @@ func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error
 }
 
 // GetRecords 列出 zone 下指定类型的全部记录（自动翻页）；空 recordType 返回全部类型。
+// 跳过 enabled=false 的值。
 func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) ([]ddns.RecordInfo, error) {
 	zone, err := c.findZone(ctx, fulldomain)
 	if err != nil {
