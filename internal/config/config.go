@@ -134,6 +134,8 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("cannot parse config file %s: %w", path, err)
 	}
 
+	cfg.Provider = strings.TrimSpace(cfg.Provider)
+	cfg.Domain = strings.TrimSpace(cfg.Domain)
 	if cfg.Provider == "" {
 		return nil, fmt.Errorf("config field 'provider' is required")
 	}

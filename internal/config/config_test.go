@@ -123,6 +123,36 @@ func TestLoad_MissingDomain(t *testing.T) {
 	}
 }
 
+// TestLoad_BlankDomain 验证仅空白的 domain 视为缺失。
+func TestLoad_BlankDomain(t *testing.T) {
+	tmpDir := t.TempDir()
+	configDirForTest(t, tmpDir)
+	writeConfig(t, tmpDir, "provider: tencent\ndomain: \"   \"\nsubdomains:\n  - www\n")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() 应拒绝空白 domain")
+	}
+	if !strings.Contains(err.Error(), "domain") {
+		t.Errorf("错误信息应提示 domain 缺失, 得到: %v", err)
+	}
+}
+
+// TestLoad_BlankProvider 验证仅空白的 provider 视为缺失。
+func TestLoad_BlankProvider(t *testing.T) {
+	tmpDir := t.TempDir()
+	configDirForTest(t, tmpDir)
+	writeConfig(t, tmpDir, "provider: \"  \"\ndomain: example.com\nsubdomains:\n  - www\n")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() 应拒绝空白 provider")
+	}
+	if !strings.Contains(err.Error(), "provider") {
+		t.Errorf("错误信息应提示 provider 缺失, 得到: %v", err)
+	}
+}
+
 // TestLoad_Success 验证合法配置可完整解析。
 func TestLoad_Success(t *testing.T) {
 	tmpDir := t.TempDir()
