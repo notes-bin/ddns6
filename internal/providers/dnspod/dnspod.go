@@ -74,13 +74,14 @@ type dnspodStatus struct {
 }
 
 // dnspodRecord 为 DNSPod 列表接口返回的单条记录。
+// 经典 API 的 id 为字符串（文档示例 "13608148"），json.Number 同时兼容数字形态。
 type dnspodRecord struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Value   string `json:"value"`
-	TTL     string `json:"ttl"`
-	Enabled string `json:"enabled"`
+	ID      json.Number `json:"id"`
+	Name    string      `json:"name"`
+	Type    string      `json:"type"`
+	Value   string      `json:"value"`
+	TTL     string      `json:"ttl"`
+	Enabled string      `json:"enabled"`
 }
 
 // recordListResponse 为 Record.List 响应。
@@ -93,7 +94,7 @@ type recordListResponse struct {
 type recordResponse struct {
 	Status dnspodStatus `json:"status"`
 	Record struct {
-		ID int `json:"id"`
+		ID json.Number `json:"id"`
 	} `json:"record"`
 }
 
@@ -189,6 +190,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 	params := url.Values{}
 	params.Set("login_token", c.loginToken)
 	params.Set("format", "json")
+	params.Set("error_on_empty", "no")
 	params.Set("domain", domain)
 	if recordType != "" {
 		params.Set("record_type", recordType)
@@ -207,6 +209,10 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		var resp recordListResponse
 		if err := c.post(ctx, url, pageParams, &resp); err != nil {
 			return nil, err
+		}
+		// code 10：没有记录（error_on_empty 默认 yes）；视为空列表
+		if resp.Status.Code == "10" {
+			break
 		}
 		if resp.Status.Code != "1" {
 			return nil, fmt.Errorf("dnspod api error: %s (code: %s)", resp.Status.Message, resp.Status.Code)
@@ -230,7 +236,7 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 			recordName = r.Name + "." + domain
 		}
 		result = append(result, ddns.RecordInfo{
-			ID:    strconv.Itoa(r.ID),
+			ID:    r.ID.String(),
 			Name:  recordName,
 			Zone:  domain,
 			Type:  r.Type,

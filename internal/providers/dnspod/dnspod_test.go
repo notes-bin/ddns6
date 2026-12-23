@@ -19,12 +19,8 @@ func TestClient_GetRecords(t *testing.T) {
 		if !strings.HasSuffix(r.URL.Path, "/Record.List") {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		json.NewEncoder(w).Encode(recordListResponse{
-			Status: dnspodStatus{Code: "1", Message: "成功"},
-			Records: []dnspodRecord{
-				{ID: 123, Name: "www", Type: "AAAA", Value: "2001:db8::1", TTL: "600"},
-			},
-		})
+		// 官方 Record.List 的 id 为字符串
+		_, _ = w.Write([]byte(`{"status":{"code":"1","message":"成功"},"records":[{"id":"123","name":"www","type":"AAAA","value":"2001:db8::1","ttl":"600"}]}`))
 	}))
 	defer server.Close()
 
@@ -56,10 +52,7 @@ func TestClient_GetRecords_MultiPartTLD(t *testing.T) {
 		if r.PostFormValue("sub_domain") != "" {
 			t.Errorf("sub_domain should be empty for zone list, got %q", r.PostFormValue("sub_domain"))
 		}
-		json.NewEncoder(w).Encode(recordListResponse{
-			Status:  dnspodStatus{Code: "1", Message: "成功"},
-			Records: []dnspodRecord{{ID: 1, Name: "@", Type: "AAAA", Value: "2001:db8::9", TTL: "600"}},
-		})
+		_, _ = w.Write([]byte(`{"status":{"code":"1","message":"成功"},"records":[{"id":"1","name":"@","type":"AAAA","value":"2001:db8::9","ttl":"600"}]}`))
 	}))
 	defer server.Close()
 
@@ -143,5 +136,28 @@ func TestClient_ApiError(t *testing.T) {
 	_, err := client.GetRecords(t.Context(), "example.com", "AAAA")
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+}
+
+// TestClient_GetRecords_EmptyCode10 验证 code 10（没有记录）视为空列表。
+func TestClient_GetRecords_EmptyCode10(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("parse form: %v", err)
+		}
+		if r.PostFormValue("error_on_empty") != "no" {
+			t.Errorf("error_on_empty = %q, want no", r.PostFormValue("error_on_empty"))
+		}
+		_, _ = w.Write([]byte(`{"status":{"code":"10","message":"没有记录"},"records":[]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient("12345,mytoken", WithBaseURL(server.URL))
+	records, err := client.GetRecords(t.Context(), "example.com", "AAAA")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("expected empty records, got %+v", records)
 	}
 }
