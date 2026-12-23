@@ -80,6 +80,13 @@ ddns6 run bunny --domain example.com --subdomain www --api-key YOUR_BUNNY_KEY
 ddns6 run ns1 --domain example.com --subdomain www --api-key YOUR_NS1_KEY
 ddns6 run ovh --domain example.com --subdomain @ \
   --application-key AK --application-secret AS --consumer-key CK
+ddns6 run hostinger --domain example.com --subdomain www --token YOUR_HOSTINGER_TOKEN
+ddns6 run gcore --domain example.com --subdomain www --api-key YOUR_GCORE_API_KEY
+ddns6 run spaceship --domain example.com --subdomain www \
+  --api-key YOUR_SPACESHIP_API_KEY --api-secret YOUR_SPACESHIP_API_SECRET
+ddns6 run domeneshop --domain example.com --subdomain www \
+  --token YOUR_DOMENESHOP_TOKEN --secret YOUR_DOMENESHOP_SECRET
+ddns6 run dynu --domain example.com --subdomain www --api-key YOUR_DYNU_API_KEY
 ```
 
 启动后会先同步一次 IPv6。Linux：Netlink 在地址变化时及时同步，同时按 `--interval`（默认 `5m`）定期核对远端记录；其他平台仅按该间隔轮询。每次同步都会 `GetRecords`，记录被删会自动补回。
