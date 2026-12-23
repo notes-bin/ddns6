@@ -1,11 +1,12 @@
 // Package dynu 实现 Dynu DNS API v2 的 ddns.DNSProvider。
 //
-// 认证头为 API-Key（永不过期；对照 acme.sh 的 OAuth，官方同时支持 API Key）。
+// 认证头为 API-Key（官方同时支持 OAuth）。
 // 基址 https://api.dynu.com/v2。
 //
 // zone 经 GET /dns/getroot/{hostname} 解析 domainName 与 domain id。
 // 记录：GET/POST /dns/{id}/record，更新为 POST /dns/{id}/record/{recordId}（须提交完整记录体），
-// 删除 DELETE 同路径。apex 的 nodeName 为空串。AAAA 值在 ipv6Address。
+// 删除 DELETE 同路径。RecordInfo.ID 为官方数字 ID。
+// apex 的 nodeName 为空串。AAAA 值在 ipv6Address。
 //
 // 部分错误以 HTTP 200 + body.statusCode 返回，实现会同时检查二者。
 //
@@ -149,7 +150,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	return nil
 }
 
-// ModifyRecord 按记录 ID 更新 DNS 记录（POST 完整记录体）。
+// ModifyRecord 按记录 ID 更新 DNS 记录（POST 完整记录体）。须提供 RecordInfo.ID。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("dynu: record id is required to modify a record")
@@ -170,7 +171,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 	return nil
 }
 
-// DeleteRecord 按记录 ID 删除 DNS 记录。
+// DeleteRecord 按记录 ID 删除 DNS 记录。须提供 RecordInfo.ID。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	if record.ID == "" {
 		return fmt.Errorf("dynu: record id is required to delete a record")
