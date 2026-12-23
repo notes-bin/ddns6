@@ -192,6 +192,37 @@ func TestGetZoneID_AuthErrorNotMasked(t *testing.T) {
 	}
 }
 
+// TestGetZoneID_LongestMatch 验证无 hint 时先探测更长 zone，避免父 zone 抢先命中。
+func TestGetZoneID_LongestMatch(t *testing.T) {
+	var probed []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		name := r.URL.Query().Get("name")
+		probed = append(probed, name)
+		switch name {
+		case "www.example.com":
+			_, _ = w.Write([]byte(`{"success": true, "result": [{"id": "zone-child", "name": "www.example.com"}]}`))
+		case "example.com":
+			_, _ = w.Write([]byte(`{"success": true, "result": [{"id": "zone-parent", "name": "example.com"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"success": true, "result": []}`))
+		}
+	}))
+	defer ts.Close()
+
+	client := NewClient(WithAPIToken("test-token"), WithBaseURL(ts.URL))
+	zoneID, err := client.getZoneID(t.Context(), "www.example.com", "")
+	if err != nil {
+		t.Fatalf("getZoneID failed: %v", err)
+	}
+	if zoneID != "zone-child" {
+		t.Fatalf("zoneID=%q, want zone-child (probed %v)", zoneID, probed)
+	}
+	if len(probed) == 0 || probed[0] != "www.example.com" {
+		t.Fatalf("应先探测最长候选, probed=%v", probed)
+	}
+}
+
 // TestClientOptions 验证 Cloudflare 可选配置写入客户端。
 func TestClientOptions(t *testing.T) {
 	hc := &http.Client{}

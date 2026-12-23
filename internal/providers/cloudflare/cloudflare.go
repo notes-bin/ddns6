@@ -351,24 +351,13 @@ func (c *Client) updateDNSRecord(ctx context.Context, zoneID, recordID string, r
 	return &result, err
 }
 
-// getZoneID 解析域名对应的 Zone ID（缓存优先；未命中则列表探测）。
+// getZoneID 解析域名对应的 Zone ID（缓存优先；未命中则按 ZoneCandidates 从长到短探测）。
 //
-// 优先顺序：配置的 ZoneID > zoneHint 缓存/直查 > 对 domain 后缀探测。
+// 优先顺序：配置的 ZoneID > zoneHint 缓存/直查 > ZoneCandidates 最长匹配。
 // 配置了 ZoneID 时直接返回，不再每次校验详情（避免多余 API）。
 func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string, error) {
 	if c.zoneID != "" {
 		return c.zoneID, nil
-	}
-
-	root, _ := domainutil.SplitDomain(domain, zoneHint)
-	if root == "" {
-		root = domain
-	}
-
-	if v, ok := c.zoneCache.Load(root); ok {
-		if id, ok := v.(string); ok {
-			return id, nil
-		}
 	}
 
 	try := func(zone string) (string, bool, error) {
@@ -383,37 +372,38 @@ func (c *Client) getZoneID(ctx context.Context, domain, zoneHint string) (string
 		return "", false, err
 	}
 
-	// 已知根域名时直接按名查找，避免逐级后缀探测
-	if zoneHint != "" || root != domain {
+	if zoneHint != "" {
+		root, _ := domainutil.SplitDomain(domain, zoneHint)
+		if v, ok := c.zoneCache.Load(root); ok {
+			if id, ok := v.(string); ok {
+				return id, nil
+			}
+		}
 		if zoneID, ok, err := try(root); err != nil {
 			return "", err
 		} else if ok {
 			c.zoneCache.Store(root, zoneID)
 			return zoneID, nil
 		}
+		// hint 未命中时继续按 ZoneCandidates 探测
 	}
 
-	parts := strings.Split(domain, ".")
-	for i := range len(parts) - 1 {
-		zone := strings.Join(parts[i+1:], ".")
-		zoneID, ok, err := try(zone)
+	if v, ok := c.zoneCache.Load(domain); ok {
+		if id, ok := v.(string); ok {
+			return id, nil
+		}
+	}
+
+	for _, candidate := range domainutil.ZoneCandidates(domain) {
+		zoneID, ok, err := try(candidate)
 		if err != nil {
 			return "", err
 		}
 		if ok {
-			c.zoneCache.Store(zone, zoneID)
-			c.zoneCache.Store(root, zoneID)
+			c.zoneCache.Store(candidate, zoneID)
+			c.zoneCache.Store(domain, zoneID)
 			return zoneID, nil
 		}
-	}
-
-	zoneID, ok, err := try(domain)
-	if err != nil {
-		return "", err
-	}
-	if ok {
-		c.zoneCache.Store(domain, zoneID)
-		return zoneID, nil
 	}
 
 	return "", fmt.Errorf("could not find zone id for domain %s", domain)
