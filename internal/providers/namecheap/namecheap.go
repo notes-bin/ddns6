@@ -159,8 +159,13 @@ func (c *Client) GetRecords(ctx context.Context, fulldomain, recordType string) 
 		if h.Name != "" && !strings.EqualFold(h.Name, "@") {
 			name = h.Name + "." + zone
 		}
+		// 复合 ID 以 "|" + Address 结尾，供 Modify 的 ValueFromID 识别旧值
+		id := h.Name + "|" + h.Type + "|" + h.Address
+		if h.HostID != "" {
+			id = h.HostID + "|" + h.Address
+		}
 		result = append(result, ddns.RecordInfo{
-			ID:    cmp.Or(h.HostID, h.Name+"|"+h.Type+"|"+h.Address),
+			ID:    id,
 			Name:  name,
 			Zone:  zone,
 			Type:  h.Type,
