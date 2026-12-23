@@ -18,7 +18,7 @@
 下表由 `go generate ./internal/providerreg/...`（`gendocs`）从注册表生成，请勿手工改表体。
 
 <!-- BEGIN:PROVIDER_TABLE -->
-共 46 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
+共 47 家运营商，与 `providerreg` / `ddns6 list` / `internal/providers/all` 一致。
 
 | CLI 名称 | 必填参数 | 配置文件字段 (`auth`) | records/clean | 说明 |
 |----------|---------|----------------------|---------------|------|
@@ -36,6 +36,7 @@
 | `dnsexit` | `--api-key` | `api_key` | 受限 | DNSExit - 需 --api-key |
 | `dnsimple` | `--oauth-token` | `oauth_token` | 支持 | DNSimple - 需 --oauth-token |
 | `dnspod` | `--login-token` | `login_token` | 支持 | DNSPod (legacy API) - 需 --login-token |
+| `domeneshop` | `--token` `--secret` | `token` `secret` | 支持 | Domeneshop DNS - 需 --token 和 --secret |
 | `dpi` | `--login-token` | `login_token` | 支持 | DNSPod.com 国际版 - 需 --login-token (ID,Key) |
 | `dreamhost` | `--api-key` | `api_key` | 支持 | DreamHost - 需 --api-key（v1 Bearer，dns:read/dns:write） |
 | `duckdns` | `--token` | `token` | 受限 | DuckDNS (free DDNS) - 需 --token |

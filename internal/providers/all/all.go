@@ -19,6 +19,7 @@ import (
 	_ "github.com/notes-bin/ddns6/internal/providers/dnsexit"
 	_ "github.com/notes-bin/ddns6/internal/providers/dnsimple"
 	_ "github.com/notes-bin/ddns6/internal/providers/dnspod"
+	_ "github.com/notes-bin/ddns6/internal/providers/domeneshop"
 	_ "github.com/notes-bin/ddns6/internal/providers/dpi"
 	_ "github.com/notes-bin/ddns6/internal/providers/dreamhost"
 	_ "github.com/notes-bin/ddns6/internal/providers/duckdns"
