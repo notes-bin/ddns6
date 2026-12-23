@@ -86,6 +86,7 @@ type apiResponse struct {
 // AddRecord 添加 DNS 记录（POST create/{domain}，domain 经 PathEscape）。
 func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 	domain, subDomain := splitDomain(record.Name, record.Zone)
+	subDomain = porkbunHost(subDomain)
 
 	dnsRecord := dnsRecord{
 		Name:    subDomain,
@@ -113,6 +114,7 @@ func (c *Client) AddRecord(ctx context.Context, record ddns.RecordInfo) error {
 // ModifyRecord 修改 DNS 记录（editByNameType，domain/type/name 均 PathEscape）。
 func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error {
 	domain, subDomain := splitDomain(record.Name, record.Zone)
+	subDomain = porkbunHost(subDomain)
 
 	dnsRecord := dnsRecord{
 		Content: record.Value,
@@ -141,6 +143,7 @@ func (c *Client) ModifyRecord(ctx context.Context, record ddns.RecordInfo) error
 // DeleteRecord 删除 DNS 记录（deleteByNameType；类型缺省为 AAAA，路径段 PathEscape）。
 func (c *Client) DeleteRecord(ctx context.Context, record ddns.RecordInfo) error {
 	domain, subDomain := splitDomain(record.Name, record.Zone)
+	subDomain = porkbunHost(subDomain)
 
 	rtype := record.Type
 	if rtype == "" {
@@ -253,6 +256,14 @@ func (c *Client) post(ctx context.Context, url string, record *dnsRecord, result
 // splitDomain 结合 zoneHint 拆分根域名与子域名（委托 domainutil.SplitDomain）。
 func splitDomain(fulldomain, rootDomain string) (string, string) {
 	return domainutil.SplitDomain(fulldomain, rootDomain)
+}
+
+// porkbunHost 将 apex 的 "@" 转为空字符串（Porkbun 用空白表示根记录）。
+func porkbunHost(sub string) string {
+	if sub == "@" {
+		return ""
+	}
+	return sub
 }
 
 // parseTTL 将 Porkbun 字符串 TTL 转为 int，失败时使用默认值。

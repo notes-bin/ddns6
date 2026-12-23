@@ -88,6 +88,34 @@ func TestClient_AddRecord(t *testing.T) {
 	}
 }
 
+// TestClient_AddRecord_Apex 验证 apex 创建时 name 为空字符串。
+func TestClient_AddRecord_Apex(t *testing.T) {
+	var gotName string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/create/example.com") {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if name, ok := body["name"].(string); ok {
+			gotName = name
+		}
+		json.NewEncoder(w).Encode(apiResponse{Status: "SUCCESS"})
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "test-secret", WithBaseURL(server.URL))
+	err := client.AddRecord(t.Context(), ddns.RecordInfo{Name: "example.com", Zone: "example.com", Type: "AAAA", Value: "2001:db8::1", TTL: 600})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotName != "" {
+		t.Errorf("apex name = %q, want empty", gotName)
+	}
+}
+
 // TestClient_ModifyRecord 验证 ModifyRecord 调用 editByNameType 接口。
 func TestClient_ModifyRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
