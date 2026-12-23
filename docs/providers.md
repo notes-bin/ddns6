@@ -262,22 +262,32 @@ Token 需具备 domain/dns 读写范围。apex 记录的 `source` 为空字符�
 ### 本批新增运营商（配置摘录）
 
 ```yaml
-# ovh（可选 endpoint: ovh-eu / ovh-us / ovh-ca）
-provider: ovh
+# hostinger
+provider: hostinger
 auth:
-  application_key: "..."
-  application_secret: "..."
-  consumer_key: "..."
-  # endpoint: ovh-eu
+  token: "YOUR_HOSTINGER_TOKEN"
 
-# cloudns（auth_id 与 sub_auth_id 二选一）
-provider: cloudns
+# gcore（API Key 可带或不带 apikey 前缀）
+provider: gcore
 auth:
-  auth_id: "..."          # 或 sub_auth_id
-  auth_password: "..."
+  api_key: "YOUR_GCORE_API_KEY"
 
-# ns1 / namecom / luadns / simply / dreamhost / servercow / arvan / conoha
-# 字段见上表；conoha 另需 identity_api（Identity 服务 URL）与 tenant_id
+# spaceship
+provider: spaceship
+auth:
+  api_key: "YOUR_SPACESHIP_API_KEY"
+  api_secret: "YOUR_SPACESHIP_API_SECRET"
+
+# domeneshop（HTTP Basic：token / secret）
+provider: domeneshop
+auth:
+  token: "YOUR_DOMENESHOP_TOKEN"
+  secret: "YOUR_DOMENESHOP_SECRET"
+
+# dynu（请求头 API-Key）
+provider: dynu
+auth:
+  api_key: "YOUR_DYNU_API_KEY"
 ```
 
 ## 注意事项

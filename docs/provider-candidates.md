@@ -4,7 +4,7 @@
 
 **入库标准（严格）**：官方 API 须能支撑 AAAA 的查/增/改/删（或明确 CapabilityUpdateOnly，如 duckdns）。仅 DNS-01 TXT 能力者标记为 `skip`，不进主线。
 
-数据基准：acme.sh master ≈ 212 个 `dns_*.sh`；ddns6 已接入数以 `ddns6 list` / `providerreg` 为准（当前 **43**）。
+数据基准：acme.sh master ≈ 214 个 `dns_*.sh`；ddns6 已接入数以 `ddns6 list` / `providerreg` 为准（当前 **48**）。
 
 ## 状态说明
 
@@ -35,7 +35,7 @@
 | `linode` | `dns_linode_v4` | |
 | `namesilo` | `dns_namesilo` | |
 | `ionos` | `dns_ionos` | |
-| `hetzner` | `dns_hetzner` | |
+| `hetzner` | `dns_hetznercloud` | |
 | `aws` | `dns_aws` | |
 | `gcloud` | `dns_gcloud` | |
 | `azure` | `dns_azure` | |
@@ -61,10 +61,15 @@
 | `servercow` | `dns_servercow` | |
 | `arvan` | `dns_arvan` | |
 | `conoha` | `dns_conoha` | Identity + DNS |
+| `hostinger` | `dns_hostinger` | Bearer Token |
+| `gcore` | `dns_gcore` | Authorization: apikey |
+| `spaceship` | `dns_spaceship` | X-API-Key / X-API-Secret |
+| `domeneshop` | `dns_domeneshop` | HTTP Basic |
+| `dynu` | `dns_dynu` | API-Key（亦支持 OAuth） |
 
 ## 下一批短名单
 
-上一轮短名单（ovh / cloudns / ns1 / namecom / luadns / simply / dreamhost / servercow / arvan / conoha）**已全部接入**。
+上一轮短名单（hostinger / gcore / spaceship / domeneshop / dynu）**已全部接入**。
 
 后续可从 acme.sh 剩余脚本中继续筛选（须官方 AAAA CRUD 文档），例如：
 
